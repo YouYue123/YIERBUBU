@@ -1,10 +1,7 @@
 use std::{fs, io, path::PathBuf, sync::Mutex, time::Duration};
 
 #[cfg(any(windows, target_os = "macos"))]
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    OnceLock,
-};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
 use tauri::{
@@ -14,7 +11,7 @@ use tauri::{
 };
 #[cfg(any(windows, target_os = "macos"))]
 use tauri::{
-    menu::{MenuBuilder, MenuItem},
+    menu::{CheckMenuItemBuilder, Menu, MenuBuilder, MenuItemBuilder, SubmenuBuilder},
     tray::TrayIcon,
 };
 use tauri_plugin_autostart::ManagerExt;
@@ -25,7 +22,7 @@ use crate::pet_input::macos::{self, InputStatus};
 const SCALE_RANGE: std::ops::RangeInclusive<u16> = 25..=150;
 const OPACITY_RANGE: std::ops::RangeInclusive<u16> = 10..=100;
 #[cfg(target_os = "macos")]
-const MACOS_SETTINGS_HEIGHT: f64 = 722.0;
+const MACOS_SETTINGS_HEIGHT: f64 = 800.0;
 
 #[derive(Clone, Copy, Default, Deserialize, Serialize)]
 pub enum Character {
@@ -146,8 +143,6 @@ pub struct Desktop {
     click_through: AtomicBool,
     #[cfg(any(windows, target_os = "macos"))]
     settings_focused: AtomicBool,
-    #[cfg(any(windows, target_os = "macos"))]
-    tray_items: OnceLock<TrayItems>,
 }
 
 impl Desktop {
@@ -311,6 +306,13 @@ pub fn set_pet_preference(
         file.save()
     };
     drop(file);
+    // Character-only idle actions (makeup, nose-pick) appear in the tray menu per character.
+    #[cfg(any(windows, target_os = "macos"))]
+    if matches!(change, PreferenceChange::Character(_)) {
+        if let Err(error) = refresh_tray_menu(&app) {
+            eprintln!("failed to refresh tray menu: {error}");
+        }
+    }
     if matches!(
         change,
         PreferenceChange::Character(_)
@@ -378,10 +380,8 @@ fn set_over_fullscreen(app: &AppHandle, enabled: bool) -> tauri::Result<()> {
     } else {
         tauri::ActivationPolicy::Regular
     })?;
-    for label in ["main", "pet-menu"] {
-        if let Some(window) = app.get_webview_window(label) {
-            crate::dock_menu::set_overlay(&window, enabled)?;
-        }
+    if let Some(window) = app.get_webview_window("main") {
+        crate::dock_menu::set_overlay(&window, enabled)?;
     }
     Ok(())
 }
@@ -435,8 +435,6 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         click_through: AtomicBool::new(false),
         #[cfg(any(windows, target_os = "macos"))]
         settings_focused: AtomicBool::new(false),
-        #[cfg(any(windows, target_os = "macos"))]
-        tray_items: OnceLock::new(),
     });
 
     let size = app.state::<Desktop>().size(initial.scale);
@@ -482,28 +480,25 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     if let Err(error) = result {
         eprintln!("failed to restore pet position: {error}");
     }
+    if let Err(error) = crate::claude_bridge::start(app.handle()) {
+        eprintln!("failed to start Claude bridge: {error}");
+    }
     #[cfg(windows)]
     setup_tray(app, &tray)?;
     #[cfg(target_os = "macos")]
     if let Some(tray) = app.tray_by_id("pet-tray") {
         setup_tray(app, &tray)?;
     }
+    // The tray menu and the right-click popup share item ids, so one handler serves both.
     #[cfg(any(windows, target_os = "macos"))]
-    {
-        let config = app
-            .config()
-            .app
-            .windows
-            .iter()
-            .find(|w| w.label == "pet-menu")
-            .expect("pet menu config");
-        let builder = WebviewWindowBuilder::from_config(app, config)?;
-        #[cfg(windows)]
-        let builder = builder.owner(&window)?;
-        #[cfg(target_os = "macos")]
-        let builder = builder.visible_on_all_workspaces(true);
-        builder.build()?;
-    }
+    app.on_menu_event(|app, event| {
+        let Some(action) = menu_action(app, event.id().as_ref()) else {
+            return;
+        };
+        if let Err(error) = run_menu_action(app, action) {
+            eprintln!("failed to apply menu action: {error}");
+        }
+    });
     #[cfg(target_os = "macos")]
     if macos_over_fullscreen {
         set_over_fullscreen(app.handle(), true)?;
@@ -656,53 +651,158 @@ pub fn flush_settings(app: &AppHandle) {
         }
     }
 }
+/// Idle animations the user can start from a menu. `name()` must match the frontend's `IdleKind`.
+#[cfg(any(windows, target_os = "macos"))]
+#[derive(Clone, Copy)]
+pub enum IdleKind {
+    Tea,
+    Boba,
+    Stretch,
+    Whistle,
+    Makeup,
+    NosePick,
+    Fishing,
+    Phone,
+    Sleep,
+}
 
 #[cfg(any(windows, target_os = "macos"))]
-struct TrayItems {
-    visibility: MenuItem<tauri::Wry>,
-    pause: MenuItem<tauri::Wry>,
-    click_through: MenuItem<tauri::Wry>,
+impl IdleKind {
+    const SHORT: [Self; 6] = [
+        Self::Tea,
+        Self::Boba,
+        Self::Stretch,
+        Self::Whistle,
+        Self::Makeup,
+        Self::NosePick,
+    ];
+    const LONG: [Self; 3] = [Self::Fishing, Self::Phone, Self::Sleep];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Tea => "tea",
+            Self::Boba => "boba",
+            Self::Stretch => "stretch",
+            Self::Whistle => "whistle",
+            Self::Makeup => "makeup",
+            Self::NosePick => "nosePick",
+            Self::Fishing => "fishing",
+            Self::Phone => "phone",
+            Self::Sleep => "sleep",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Tea => "喝热茶",
+            Self::Boba => "喝珍珠奶茶",
+            Self::Stretch => "伸懒腰",
+            Self::Whistle => "吹口哨",
+            Self::Makeup => "补妆",
+            Self::NosePick => "抠鼻屎",
+            Self::Fishing => "转椅摸鱼",
+            Self::Phone => "偷偷玩手机",
+            Self::Sleep => "趴桌打瞌睡",
+        }
+    }
+
+    fn available_for(self, character: Character) -> bool {
+        match self {
+            Self::Makeup => matches!(character, Character::一二),
+            Self::NosePick => matches!(character, Character::布布),
+            _ => true,
+        }
+    }
+
+    fn from_name(name: &str) -> Option<Self> {
+        Self::SHORT
+            .into_iter()
+            .chain(Self::LONG)
+            .find(|kind| kind.name() == name)
+    }
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+const IDLE_ITEM_PREFIX: &str = "idle:";
+
+/// Builds the pet menu from the current state. The tray and the right-click popup both use it.
+#[cfg(any(windows, target_os = "macos"))]
+fn build_pet_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let desktop = app.state::<Desktop>();
+    let character = desktop.file.lock().unwrap().saved.preferences.character;
+    let item_id = |kind: IdleKind| format!("{IDLE_ITEM_PREFIX}{}", kind.name());
+    let mut idle_menu = SubmenuBuilder::new(app, "待机动作");
+    for kind in IdleKind::SHORT.into_iter().filter(|kind| kind.available_for(character)) {
+        idle_menu = idle_menu.text(item_id(kind), kind.label());
+    }
+    idle_menu = idle_menu.separator();
+    for kind in IdleKind::LONG {
+        idle_menu = idle_menu.text(item_id(kind), kind.label());
+    }
+    let idle_menu = idle_menu.build()?;
+
+    let visible = desktop.visible.load(Ordering::Relaxed);
+    let paused = desktop.paused.load(Ordering::Relaxed);
+    let click_through = desktop.click_through.load(Ordering::Relaxed);
+    let (claude_enabled, claude_label) = crate::claude_bridge::menu_state(app);
+    let claude_toggle = CheckMenuItemBuilder::with_id("claude-enabled", "连接 Claude")
+        .checked(claude_enabled)
+        .build(app)?;
+    let claude_status = MenuItemBuilder::with_id("claude-status", claude_label)
+        .enabled(false)
+        .build(app)?;
+    MenuBuilder::new(app)
+        .text("settings", "设置…")
+        .separator()
+        .item(&idle_menu)
+        .separator()
+        .item(&claude_toggle)
+        .item(&claude_status)
+        .separator()
+        .text("visibility", if visible { "隐藏桌宠" } else { "显示桌宠" })
+        .text("pause-input", if paused { "恢复键鼠响应" } else { "暂停键鼠响应" })
+        .text(
+            "click-through",
+            if click_through { "关闭鼠标穿透" } else { "开启鼠标穿透" },
+        )
+        .text("reset-position", "重置位置")
+        .separator()
+        .text("quit", "退出")
+        .build()
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+fn menu_action(app: &AppHandle, id: &str) -> Option<MenuAction> {
+    let desktop = app.state::<Desktop>();
+    Some(match id {
+        "settings" => MenuAction::Settings,
+        "visibility" if desktop.visible.load(Ordering::Relaxed) => MenuAction::Hide,
+        "visibility" => MenuAction::Show,
+        "pause-input" if desktop.paused.load(Ordering::Relaxed) => MenuAction::Resume,
+        "pause-input" => MenuAction::Pause,
+        "click-through" if desktop.click_through.load(Ordering::Relaxed) => {
+            MenuAction::DisablePassThrough
+        }
+        "click-through" => MenuAction::EnablePassThrough,
+        "reset-position" => MenuAction::Reset,
+        "claude-enabled" => MenuAction::ToggleClaude,
+        "quit" => MenuAction::Quit,
+        _ => MenuAction::PlayIdle(IdleKind::from_name(id.strip_prefix(IDLE_ITEM_PREFIX)?)?),
+    })
 }
 
 #[cfg(any(windows, target_os = "macos"))]
 fn setup_tray(app: &App, tray: &TrayIcon) -> tauri::Result<()> {
-    let item = |id: &str, label: &str| MenuItem::with_id(app, id, label, true, None::<&str>);
-    let items = TrayItems {
-        visibility: item("visibility", "隐藏桌宠")?,
-        pause: item("pause-input", "暂停键鼠响应")?,
-        click_through: item("click-through", "开启鼠标穿透")?,
-    };
-    let menu = MenuBuilder::new(app)
-        .text("settings", "设置…")
-        .separator()
-        .items(&[&items.visibility, &items.pause, &items.click_through])
-        .text("reset-position", "重置位置")
-        .separator()
-        .text("quit", "退出")
-        .build()?;
-    tray.set_menu(Some(menu))?;
-    let _ = app.state::<Desktop>().tray_items.set(items);
-    tray.on_menu_event(|app, event| {
-        let desktop = app.state::<Desktop>();
-        let action = match event.id().as_ref() {
-            "settings" => MenuAction::Settings,
-            "visibility" if desktop.visible.load(Ordering::Relaxed) => MenuAction::Hide,
-            "visibility" => MenuAction::Show,
-            "pause-input" if desktop.paused.load(Ordering::Relaxed) => MenuAction::Resume,
-            "pause-input" => MenuAction::Pause,
-            "click-through" if desktop.click_through.load(Ordering::Relaxed) => {
-                MenuAction::DisablePassThrough
-            }
-            "click-through" => MenuAction::EnablePassThrough,
-            "reset-position" => MenuAction::Reset,
-            "quit" => MenuAction::Quit,
-            _ => return,
-        };
-        if let Err(error) = run_menu_action(app, action) {
-            eprintln!("failed to apply tray action: {error}");
-        }
-    });
-    Ok(())
+    tray.set_menu(Some(build_pet_menu(app.handle())?))
+}
+
+/// The tray menu is rebuilt rather than patched so its labels and idle list never drift from state.
+#[cfg(any(windows, target_os = "macos"))]
+pub fn refresh_tray_menu(app: &AppHandle) -> tauri::Result<()> {
+    match app.tray_by_id("pet-tray") {
+        Some(tray) => tray.set_menu(Some(build_pet_menu(app)?)),
+        None => Ok(()),
+    }
 }
 
 #[cfg(any(windows, target_os = "macos"))]
@@ -714,20 +814,11 @@ fn set_visible(window: &WebviewWindow, desktop: &Desktop, visible: bool) -> taur
     }
     desktop.visible.store(visible, Ordering::Relaxed);
     let _ = window.emit("pet-input-enabled", desktop.input_enabled());
-    #[cfg(any(windows, target_os = "macos"))]
-    if let Some(items) = desktop.tray_items.get() {
-        items.visibility.set_text(if visible {
-            "隐藏桌宠"
-        } else {
-            "显示桌宠"
-        })?;
-    }
-    Ok(())
+    refresh_tray_menu(window.app_handle())
 }
 
 #[cfg(any(windows, target_os = "macos"))]
-#[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Copy)]
 pub enum MenuAction {
     Settings,
     Hide,
@@ -737,7 +828,9 @@ pub enum MenuAction {
     EnablePassThrough,
     DisablePassThrough,
     Reset,
+    ToggleClaude,
     Quit,
+    PlayIdle(IdleKind),
 }
 
 #[cfg(any(windows, target_os = "macos"))]
@@ -776,32 +869,33 @@ pub fn run_menu_action(app: &AppHandle, action: MenuAction) -> Result<(), String
                 let paused = matches!(action, MenuAction::Pause);
                 desktop.paused.store(paused, Ordering::Relaxed);
                 let _ = window.emit("pet-input-enabled", desktop.input_enabled());
-                #[cfg(any(windows, target_os = "macos"))]
-                if let Some(items) = desktop.tray_items.get() {
-                    items.pause.set_text(if paused {
-                        "恢复键鼠响应"
-                    } else {
-                        "暂停键鼠响应"
-                    })?;
-                }
+                refresh_tray_menu(app)?;
             }
             MenuAction::EnablePassThrough | MenuAction::DisablePassThrough => {
                 let enabled = matches!(action, MenuAction::EnablePassThrough);
                 window.set_ignore_cursor_events(enabled)?;
                 desktop.click_through.store(enabled, Ordering::Relaxed);
-                #[cfg(any(windows, target_os = "macos"))]
-                if let Some(items) = desktop.tray_items.get() {
-                    items.click_through.set_text(if enabled {
-                        "关闭鼠标穿透"
-                    } else {
-                        "开启鼠标穿透"
-                    })?;
-                }
+                refresh_tray_menu(app)?;
             }
             MenuAction::Reset => {
                 let scale = desktop.file.lock().unwrap().saved.preferences.scale;
                 reset_position(&window, desktop.size(scale))?;
                 set_visible(&window, &desktop, true)?;
+            }
+            MenuAction::ToggleClaude => {
+                let (enabled, _) = crate::claude_bridge::menu_state(app);
+                if let Err(error) = crate::claude_bridge::set_enabled(app, !enabled) {
+                    eprintln!("切换 Claude 联动失败: {error}");
+                    // 失败时重建菜单，让勾选状态回到实际值。
+                    refresh_tray_menu(app)?;
+                }
+            }
+            MenuAction::PlayIdle(kind) => {
+                // Only show a hidden pet: showing a visible one would steal focus on macOS.
+                if !desktop.visible.load(Ordering::Relaxed) {
+                    set_visible(&window, &desktop, true)?;
+                }
+                window.emit("pet-play-idle", kind.name())?;
             }
             MenuAction::Quit => unreachable!(),
         }
@@ -810,102 +904,19 @@ pub fn run_menu_action(app: &AppHandle, action: MenuAction) -> Result<(), String
     apply().map_err(|e| e.to_string())
 }
 
+/// Shows the native pet menu at the cursor. Its clicks arrive through the global menu handler.
 #[cfg(any(windows, target_os = "macos"))]
 #[tauri::command]
-pub fn open_pet_menu(window: WebviewWindow, x: f64, y: f64) -> Result<(), String> {
+pub fn open_pet_menu(window: WebviewWindow) -> Result<(), String> {
     if window.label() != "main" {
         return Err("请从桌宠打开菜单".into());
     }
-    let menu = window
-        .get_webview_window("pet-menu")
-        .ok_or("找不到桌宠菜单")?;
-    let place = || -> tauri::Result<()> {
-        use tauri::LogicalPosition;
-        let scale = window.scale_factor()?;
-        let origin = window.inner_position()?.to_logical::<f64>(scale);
-        let anchor = LogicalPosition::new(origin.x + x, origin.y + y);
-
-        // Windows locates monitors in physical pixels; CoreGraphics uses screen points.
-        #[cfg(windows)]
-        let point = anchor.to_physical::<f64>(scale);
-        #[cfg(target_os = "macos")]
-        let point = anchor;
-
-        let mut left = point.x;
-        let mut top = point.y;
-        if let Some(monitor) = window
-            .monitor_from_point(left, top)?
-            .or(window.current_monitor()?)
-        {
-            let config = window
-                .config()
-                .app
-                .windows
-                .iter()
-                .find(|w| w.label == "pet-menu")
-                .unwrap();
-            let area = monitor.work_area();
-            let dpi = monitor.scale_factor();
-            #[cfg(windows)]
-            let (start, span, size) = (
-                area.position.cast::<f64>(),
-                area.size.cast::<f64>(),
-                LogicalSize::new(config.width, config.height).to_physical::<f64>(dpi),
-            );
-            #[cfg(target_os = "macos")]
-            let (start, span, size) = (
-                area.position.to_logical::<f64>(dpi),
-                area.size.to_logical::<f64>(dpi),
-                LogicalSize::new(config.width, config.height),
-            );
-            left = fit_menu_axis(left, size.width, start.x, span.width);
-            top = fit_menu_axis(top, size.height, start.y, span.height);
-        }
-        #[cfg(windows)]
-        menu.set_position(PhysicalPosition::new(
-            left.round() as i32,
-            top.round() as i32,
-        ))?;
-        #[cfg(target_os = "macos")]
-        menu.set_position(LogicalPosition::new(left, top))?;
-        menu.show()?;
-        menu.set_focus()
-    };
-    place().map_err(|e| e.to_string())
-}
-
-#[cfg(any(windows, target_os = "macos"))]
-fn fit_menu_axis(anchor: f64, size: f64, start: f64, span: f64) -> f64 {
-    let end = start + span;
-    let origin = if anchor + size > end {
-        anchor - size
-    } else {
-        anchor
-    };
-    origin.clamp(start, (end - size).max(start))
+    let menu = build_pet_menu(window.app_handle()).map_err(|e| e.to_string())?;
+    window.popup_menu(&menu).map_err(|e| e.to_string())
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
 #[tauri::command]
 pub async fn open_pet_menu(app: AppHandle) -> Result<(), String> {
     open_pet_settings(app).await
-}
-
-#[cfg(any(windows, target_os = "macos"))]
-#[tauri::command]
-pub fn pet_menu_paused(desktop: State<'_, Desktop>) -> bool {
-    desktop.paused.load(Ordering::Relaxed)
-}
-
-#[cfg(any(windows, target_os = "macos"))]
-#[tauri::command]
-pub fn close_pet_menu(window: WebviewWindow, action: Option<MenuAction>) -> Result<(), String> {
-    if window.label() != "pet-menu" {
-        return Err("请从桌宠菜单操作".into());
-    }
-    window.hide().map_err(|e| e.to_string())?;
-    if let Some(action) = action {
-        run_menu_action(window.app_handle(), action)?;
-    }
-    Ok(())
 }

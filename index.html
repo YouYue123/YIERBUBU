@@ -15,6 +15,30 @@
           <label><input type="radio" name="character" value="布布" /><span>布布</span></label>
         </fieldset>
         <label class="projection-setting"><input id="pet-key-projection" type="checkbox"> 按键投影</label>
+        <label class="projection-setting">待机动作
+          <select id="play-idle">
+            <option value="">选择…</option>
+            <option value="tea">喝热茶</option>
+            <option value="boba">喝珍珠奶茶</option>
+            <option value="stretch">伸懒腰</option>
+            <option value="whistle">吹口哨</option>
+            <option value="makeup">补妆（一二）</option>
+            <option value="nosePick">抠鼻屎（布布）</option>
+            <option value="fishing">转椅摸鱼</option>
+            <option value="phone">偷偷玩手机</option>
+            <option value="sleep">趴桌打瞌睡</option>
+          </select>
+        </label>
+        <label class="projection-setting">Claude 状态
+          <select id="claude-debug">
+            <option value="idle">空闲</option>
+            <option value="busy:1">忙碌</option>
+            <option value="busy:3">忙碌（3 个会话）</option>
+            <option value="attention:1">需要你</option>
+            <option value="done">完成</option>
+            <option value="error">出错</option>
+          </select>
+        </label>
       </header>
       <div class="scene-stage">
         <canvas id="bear-scene" width="600" height="500" role="img" aria-label="一二坐在键盘和鼠标前">

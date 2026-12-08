@@ -1,5 +1,5 @@
 import './settings.css';
-import { tauri, type MacosInputStatus, type PetPreferences, type PetSettings, type PreferenceChange } from './desktopApi';
+import { tauri, type ClaudeBridgeInfo, type MacosInputStatus, type PetPreferences, type PetSettings, type PreferenceChange } from './desktopApi';
 
 const form = document.querySelector<HTMLFormElement>('#settings')!;
 const fields = document.querySelector<HTMLFieldSetElement>('#settings-fields')!;
@@ -202,4 +202,90 @@ form.addEventListener('change', (event) => {
   saving = saving.then(() => savePreference(change));
 });
 
+const claudeEnabled = document.querySelector<HTMLInputElement>('#claude-enabled')!;
+const claudeHooksAction = document.querySelector<HTMLButtonElement>('#claude-hooks-action')!;
+const claudeHooksStatus = document.querySelector<HTMLParagraphElement>('#claude-hooks-status')!;
+const claudeHooksDialog = document.querySelector<HTMLDialogElement>('#claude-hooks-dialog')!;
+const claudeHooksTitle = document.querySelector<HTMLHeadingElement>('#claude-hooks-title')!;
+const claudeHooksDescription = document.querySelector<HTMLParagraphElement>('#claude-hooks-description')!;
+const claudeHooksConfirm = document.querySelector<HTMLButtonElement>('#claude-hooks-confirm')!;
+let claudeInfo: ClaudeBridgeInfo | undefined;
+
+function describeClaude(info: ClaudeBridgeInfo): string {
+  if (!info.listening) return '桌宠没能监听本机端口，请重启 YIERBUBU。';
+  switch (info.hooks) {
+    case 'installed':
+      return info.status.enabled
+        ? 'Claude 工作时桌宠会一起敲键盘，完成时弹出提醒。新开的 Claude 会话才会用上钩子。'
+        : '钩子已安装，但联动已关闭。';
+    case 'outdated':
+      return '钩子的端口或口令已过期，请重新安装。';
+    case 'missing':
+      return '安装钩子后，终端和 Claude 桌面版 Code 标签页里的 Claude Code 会把工作状态告诉桌宠。';
+    case 'unreadable':
+      return `无法读取 ${info.settingsPath ?? 'Claude 设置'}，请检查它是否为有效的 JSON。`;
+  }
+}
+
+function displayClaude(info: ClaudeBridgeInfo): void {
+  claudeInfo = info;
+  claudeEnabled.checked = info.status.enabled;
+  claudeHooksAction.hidden = !info.listening || info.hooks === 'unreadable';
+  claudeHooksAction.textContent = info.hooks === 'installed' ? '卸载' : info.hooks === 'outdated' ? '重新安装' : '安装';
+  claudeHooksStatus.textContent = describeClaude(info);
+}
+
+async function loadClaude(): Promise<void> {
+  if (!tauri) return;
+  try {
+    displayClaude(await tauri.core.invoke<ClaudeBridgeInfo>('get_claude_bridge'));
+  } catch (error) {
+    showError('读取 Claude 联动状态失败。', error);
+  }
+}
+
+claudeEnabled.addEventListener('change', async (event) => {
+  // 不走通用的偏好保存流程。
+  event.stopPropagation();
+  if (!tauri) return;
+  try {
+    displayClaude(await tauri.core.invoke<ClaudeBridgeInfo>('set_claude_enabled', { enabled: claudeEnabled.checked }));
+    status.hidden = true;
+  } catch (error) {
+    claudeEnabled.checked = !claudeEnabled.checked;
+    showError(typeof error === 'string' ? error : '切换 Claude 联动失败。', error);
+  }
+});
+
+claudeHooksAction.addEventListener('click', () => {
+  if (!claudeInfo) return;
+  const install = claudeInfo.hooks !== 'installed';
+  const path = claudeInfo.settingsPath ?? '~/.claude/settings.json';
+  claudeHooksTitle.textContent = install ? '安装 Claude Code 钩子？' : '卸载 Claude Code 钩子？';
+  claudeHooksDescription.textContent = install
+    ? `将修改 ${path}，在你已有的钩子后面追加 YIERBUBU 的条目（只发到本机）。修改前会备份为 settings.json.yierbubu-bak。`
+    : `将从 ${path} 中只删除 YIERBUBU 添加的钩子，其他设置保持不变。修改前会备份为 settings.json.yierbubu-bak。`;
+  claudeHooksConfirm.textContent = install ? '安装' : '卸载';
+  claudeHooksDialog.showModal();
+});
+
+claudeHooksDialog.addEventListener('submit', async (event) => {
+  if (!tauri || !claudeInfo || event.submitter?.getAttribute('value') !== 'confirm') return;
+  const install = claudeInfo.hooks !== 'installed';
+  claudeHooksAction.disabled = true;
+  try {
+    displayClaude(await tauri.core.invoke<ClaudeBridgeInfo>('set_claude_hooks', { install }));
+    status.hidden = true;
+  } catch (error) {
+    showError(typeof error === 'string' ? error : '修改 Claude 设置失败。', error);
+  } finally {
+    claudeHooksAction.disabled = false;
+  }
+});
+
+window.addEventListener('focus', () => {
+  void loadClaude();
+});
+
 void loadSettings();
+void loadClaude();

@@ -41,7 +41,7 @@
 
 ### 阶段 B：后端 WebView2 与运行时内存优化（待去 WebP 后或穿插推进）
 
-- [ ] **消除常驻隐藏的 `pet-menu` WebView2 窗口（预计直降 20–40 MB）**
+- [x] **消除常驻隐藏的 `pet-menu` WebView2 窗口（预计直降 20–40 MB）** —— 已采用方案 A：右键改为原生 `popup_menu`，与托盘共用 `build_pet_menu`（含「待机动作」二级菜单），已删除 `pet-menu.html` / `src/petMenu.ts` / `src/petMenu.css`
   - 方案 A（推荐）：在 `src-tauri/src/desktop.rs` 改用 Tauri 原生弹窗菜单 `window.popup_menu(&menu)`，直接复用托盘菜单的 `MenuBuilder` 与 `MenuAction`，移除 `pet-menu.html` 窗口。
   - 方案 B：若保留自定义样式，改为右键时按需创建、关闭后直接 `destroy()` 而非 `hide()`。
 - [ ] **全面核查并释放所有残留离屏 `<canvas>`**

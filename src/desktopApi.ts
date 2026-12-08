@@ -29,6 +29,15 @@ export interface PetSettings {
   overFullscreen?: boolean;
 }
 
+export type ClaudeHookInstall = 'installed' | 'outdated' | 'missing' | 'unreadable';
+
+export interface ClaudeBridgeInfo {
+  status: import('./claudeStatus').ClaudeStatus;
+  listening: boolean;
+  hooks: ClaudeHookInstall;
+  settingsPath?: string | null;
+}
+
 export type MacosInputStatus = 'running' | 'paused' | 'needsPermission' | 'unavailable' | 'unsupported';
 
 declare global {

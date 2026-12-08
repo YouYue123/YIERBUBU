@@ -2,6 +2,7 @@
 
 use tauri::Manager;
 
+mod claude_bridge;
 mod desktop;
 #[cfg(target_os = "macos")]
 mod dock_menu;
@@ -35,28 +36,16 @@ fn main() {
             desktop::set_pet_preference,
             desktop::open_pet_settings,
             desktop::open_pet_menu,
+            claude_bridge::get_claude_status,
+            claude_bridge::get_claude_bridge,
+            claude_bridge::set_claude_enabled,
+            claude_bridge::set_claude_hooks,
             #[cfg(windows)]
             game_mode::restart_in_game_mode,
-            #[cfg(any(windows, target_os = "macos"))]
-            desktop::pet_menu_paused,
-            #[cfg(any(windows, target_os = "macos"))]
-            desktop::close_pet_menu,
             #[cfg(target_os = "macos")]
             desktop::set_macos_input,
         ])
         .on_window_event(|window, event| {
-            if window.label() == "pet-menu" {
-                match event {
-                    tauri::WindowEvent::CloseRequested { api, .. } => {
-                        api.prevent_close();
-                        let _ = window.hide();
-                    }
-                    tauri::WindowEvent::Focused(false) => {
-                        let _ = window.hide();
-                    }
-                    _ => {}
-                }
-            }
             if window.label() == "main" {
                 match event {
                     tauri::WindowEvent::Moved(position) => {

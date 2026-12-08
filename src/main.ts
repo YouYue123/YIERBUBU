@@ -22,6 +22,7 @@ import { nosePickDurationMs, nosePickNextFrameIn } from './nosePick';
 import { drawCheekPinchFrame, type CheekPinchMotion } from './cheekPinch';
 import { showKeyProjection } from './keyProjection';
 import { tauri, type PetPreferences, type PetSettings } from './desktopApi';
+import { ClaudeOverlay, type ClaudeDone, type ClaudeStatus } from './claudeStatus';
 
 const contactProgress = 0.75;
 const minTapProgress = 0.94;
@@ -36,6 +37,15 @@ const sweatFadeMs = 240;
 const fishingExitMs = 1_340;
 const fishingCycleStartMs = fishingEnterMs * fishingHandoff;
 const fishingEntryOffsetMs = 62;
+// Claude 忙碌时自动敲键盘：平时 110–260ms 一下，偶尔停下「想一想」；忙久了冒汗。
+const claudeTypingCodes = [
+  'KeyA', 'KeyS', 'KeyD', 'KeyF', 'KeyE', 'KeyR', 'KeyT', 'KeyJ', 'KeyK', 'KeyL', 'KeyU', 'KeyI', 'KeyO', 'KeyN', 'KeyM', 'KeyH', 'Space',
+];
+const claudeTapMinMs = 110;
+const claudeTapSpreadMs = 150;
+const claudePauseChance = 0.08;
+const claudeSweatAfterMs = 120_000;
+const claudeUserQuietMs = 1_200;
 
 type PetAction =
   | { kind: 'key' | 'backgroundKey'; code: string; down: boolean }
@@ -105,11 +115,14 @@ function isShortIdle(kind: IdleKind): kind is ShortIdleKind {
   return Object.hasOwn(shortIdleActions, kind);
 }
 
+function isIdleAvailable(kind: IdleKind, character: Character): boolean {
+  if (!isShortIdle(kind)) return true;
+  const action = shortIdleActions[kind];
+  return !('ready' in action) || action.ready(character);
+}
+
 function pickShortIdle(character: Character): ShortIdleKind {
-  const available = shortIdleKinds.filter(kind => {
-    const action = shortIdleActions[kind];
-    return !('ready' in action) || action.ready(character);
-  });
+  const available = shortIdleKinds.filter(kind => isIdleAvailable(kind, character));
   let draw = Math.random() * available.reduce((total, kind) => total + shortIdleActions[kind].weight, 0);
   for (const kind of available) {
     draw -= shortIdleActions[kind].weight;
@@ -120,6 +133,12 @@ function pickShortIdle(character: Character): ShortIdleKind {
 
 function randomShortIdleDelay(): number {
   return shortIdleMinMs + Math.random() * (shortIdleMaxMs - shortIdleMinMs);
+}
+
+// manual：从菜单手动触发。只有敲键或左键点按桌宠才会打断，移动鼠标（包括去点菜单）不会。
+interface QueuedIdle {
+  kind: IdleKind;
+  manual: boolean;
 }
 
 type IdleExit =
@@ -243,7 +262,7 @@ async function startBearScene(
     canvas.title = '按住头顶揉一揉，按住左脸颊捏一捏，拖动身体或键盘移动桌宠，右键打开桌宠菜单';
     canvas.addEventListener('contextmenu', (event) => {
       event.preventDefault();
-      void core.invoke('open_pet_menu', { x: event.clientX, y: event.clientY }).catch((error: unknown) => {
+      void core.invoke('open_pet_menu').catch((error: unknown) => {
         console.error('打开桌宠菜单失败', error);
         status.textContent = '打开桌宠菜单失败';
       });
@@ -251,6 +270,24 @@ async function startBearScene(
   } else {
     projectionControl.addEventListener('change', () => setProjectionEnabled(projectionControl.checked));
     characters.addEventListener('change', () => selectCharacter(syncCharacter()));
+    const idleControl = document.querySelector<HTMLSelectElement>('#play-idle')!;
+    idleControl.addEventListener('change', () => {
+      if (idleControl.value) playIdle(idleControl.value as IdleKind);
+      idleControl.value = '';
+    });
+    // 浏览器预览没有 Claude 钩子，用下拉框模拟三种状态。
+    const claudeControl = document.querySelector<HTMLSelectElement>('#claude-debug')!;
+    claudeControl.addEventListener('change', () => {
+      const [state, count] = claudeControl.value.split(':');
+      if (state === 'done' || state === 'error') {
+        applyClaudeStatus({ state: 'idle', busyCount: 0, enabled: true });
+        notifyClaudeDone({ ok: state === 'done', cwdName: 'YIERBUBU' });
+        claudeControl.value = 'idle';
+        return;
+      }
+      const busyCount = state === 'idle' ? 0 : Number(count ?? 1);
+      applyClaudeStatus({ state: state as ClaudeStatus['state'], busyCount, enabled: true, cwdName: 'YIERBUBU' });
+    });
   }
 
   let selectedCharacter = character;
@@ -279,9 +316,10 @@ async function startBearScene(
   let sweat: { startedAt: number; lastPressAt: number } | null = null;
   let sweatIdleTimer: number | undefined;
   let lastActivityAt = performance.now();
-  let activeIdle: { kind: IdleKind; startedAt: number } | null = null;
+  let activeIdle: (QueuedIdle & { startedAt: number }) | null = null;
   let idleExit: IdleExit | null = null;
-  let pendingSleep = false;
+  // 等当前待机的退场动画播完后再开始的下一个待机（深度打盹或菜单选择的动作）。
+  let pendingIdle: QueuedIdle | null = null;
   let lastLongIdle: LongIdleKind | null = null;
   let lastShortIdleEndedAt = -Infinity;
   let shortIdleAttemptedForAt = -1;
@@ -289,6 +327,13 @@ async function startBearScene(
   let idleTimer: number | undefined;
   let idleTimerAt = Infinity;
   let fishingFrameVisible = false;
+  const claude = new ClaudeOverlay();
+  let claudeBusySince: number | null = null;
+  let claudeTypingTimer: number | undefined;
+  let claudeDoneTimer: number | undefined;
+  let claudePauseUntil = 0;
+  let claudeTapSeq = 0;
+  let lastUserKeyAt = -Infinity;
 
   function setProjectionEnabled(enabled: boolean): void {
     projectionEnabled = enabled;
@@ -355,15 +400,17 @@ async function startBearScene(
     return Math.min(lastActivityAt + idleDelayMs, nextShortIdleAt()) - now;
   }
 
-  function startIdle(kind: IdleKind, now: number): void {
-    activeIdle = { kind, startedAt: now };
-    pendingSleep = false;
+  function startIdle(kind: IdleKind, now: number, manual = false): void {
+    activeIdle = { kind, startedAt: now, manual };
+    pendingIdle = null;
+    // 手动触发本身就是一次操作，避免长待机一开始就被判定为深度打盹。
+    if (manual) lastActivityAt = now;
     projectionLayer.replaceChildren();
     updateSceneLabel();
     status.textContent = `${character}${idleDescriptions[kind]}`;
   }
 
-  function beginIdleExit(now: number, queueSleep = false): void {
+  function beginIdleExit(now: number, next: QueuedIdle | null = null): void {
     if (!activeIdle) return;
     const elapsedMs = now - activeIdle.startedAt;
     if (isShortIdle(activeIdle.kind)) lastShortIdleEndedAt = now;
@@ -377,7 +424,7 @@ async function startBearScene(
     }
     const previousText = `${character}${idleDescriptions[activeIdle.kind]}`;
     activeIdle = null;
-    pendingSleep = queueSleep;
+    pendingIdle = next;
     if (status.textContent === previousText) status.textContent = '';
     updateSceneLabel();
   }
@@ -395,7 +442,7 @@ async function startBearScene(
     if (document.hidden || entranceStartedAt !== null || exitStartedAt !== null) return;
 
     if (!activeIdle) {
-      if (pendingSleep || idleExit) return;
+      if (pendingIdle || idleExit) return;
       armIdleTimer(now, nextIdleWaitMs(now));
       return;
     }
@@ -427,7 +474,7 @@ async function startBearScene(
 
     const deepSleepRemaining = activeIdle.kind !== 'sleep' ? lastActivityAt + deepSleepIdleMs - now : Infinity;
     if (deepSleepRemaining <= 0) {
-      beginIdleExit(now, true);
+      beginIdleExit(now, { kind: 'sleep', manual: false });
       scheduleMotion();
       return;
     }
@@ -449,6 +496,19 @@ async function startBearScene(
   }
 
   function render(): void {
+    renderScene();
+    if (exitStartedAt === null && entranceStartedAt === null) {
+      // 场景各分支可能留下透明度或变换，气泡总是按满不透明度、场景坐标绘制。
+      ctx.save();
+      ctx.setTransform(canvas.width / scene.width, 0, 0, canvas.height / scene.height, 0, 0);
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'source-over';
+      claude.draw(ctx, performance.now(), reducedMotion.matches);
+      ctx.restore();
+    }
+  }
+
+  function renderScene(): void {
     const now = performance.now();
     ctx.setTransform(canvas.width / scene.width, 0, 0, canvas.height / scene.height, 0, 0);
     ctx.clearRect(0, 0, scene.width, scene.height);
@@ -477,10 +537,15 @@ async function startBearScene(
     };
     const fishing = fishingMotionAt(now);
     let deskIdle = currentDeskIdleAt(now);
-    if (!fishing && !deskIdle && !activeIdle && pendingSleep && !characterSwitch && !document.hidden) {
-      startIdle('sleep', now);
-      deskIdle = currentDeskIdleAt(now);
-      scheduleIdleTick(now);
+    if (!fishing && !deskIdle && !activeIdle && pendingIdle && !characterSwitch && !document.hidden) {
+      const { kind, manual } = pendingIdle;
+      pendingIdle = null;
+      // 排队期间可能已换了角色，补妆和抠鼻屎要按当前角色重新确认。
+      if (isIdleAvailable(kind, character)) {
+        startIdle(kind, now, manual);
+        deskIdle = currentDeskIdleAt(now);
+        scheduleIdleTick(now);
+      }
     }
     const amount = isFishingVisible(fishing) ? fishing.amount : 0;
     const facing = gazeKey ? keyPosition(gazeKey, workstation.devicesFacePet).facing : 'left';
@@ -592,8 +657,14 @@ async function startBearScene(
 
     const now = performance.now();
     if (activeIdle === null) {
-      if (pendingSleep || idleExit) {
+      if (pendingIdle || idleExit) {
         scheduleMotion();
+        return;
+      }
+      // Claude 干活时桌宠也在「上班」，不自己开始待机动作（菜单手动触发的照常）。
+      if (claude.status.state !== 'idle') {
+        lastActivityAt = now;
+        scheduleIdleTick(now);
         return;
       }
       // 移动鼠标时只记录时间，等到原来的定时器到期再按最新活动时间计算下一步。
@@ -617,14 +688,46 @@ async function startBearScene(
     scheduleIdleTick(now);
   }
 
-  function recordActivity(): void {
-    if (inputEnabled) wakeFromIdle();
+  function isManualIdle(): boolean {
+    return activeIdle?.manual === true || pendingIdle?.manual === true;
+  }
+
+  // deliberate：按下按键或左键点按桌宠。手动触发的待机只会被这类操作打断。
+  function recordActivity(deliberate = false): void {
+    if (!inputEnabled) return;
+    if (!deliberate && isManualIdle()) {
+      lastActivityAt = performance.now();
+      return;
+    }
+    wakeFromIdle();
+  }
+
+  function playIdle(kind: IdleKind): void {
+    if (exitStartedAt !== null || characterSwitch || !isIdleAvailable(kind, character)) return;
+    const now = performance.now();
+    endEntrance(now);
+    stopHeadRub();
+    stopCheekPinch(true);
+    finishKeyTap(false);
+    resetPointer();
+    canvas.classList.remove('head-rub-hover');
+    if (activeIdle?.kind === kind) {
+      activeIdle.manual = true;
+      lastActivityAt = now;
+      return;
+    }
+    const next = { kind, manual: true };
+    if (activeIdle) beginIdleExit(now, next);
+    else if (idleExit || document.hidden) pendingIdle = next;
+    else startIdle(kind, now, true);
+    scheduleIdleTick(now);
+    scheduleMotion();
   }
 
   function wakeFromIdle(): void {
     const now = performance.now();
     lastActivityAt = now;
-    pendingSleep = false;
+    pendingIdle = null;
     if (activeIdle !== null) {
       beginIdleExit(now);
       scheduleIdleTick(now);
@@ -726,6 +829,10 @@ async function startBearScene(
     return leftMoving || rightMoving || mouseMoving || headMoving || pinchMoving;
   }
 
+  function isIdleEntering(time: number): boolean {
+    return !document.hidden && activeIdle !== null && time - activeIdle.startedAt < idleEnterDuration(activeIdle.kind);
+  }
+
   function animate(time: number): void {
     frameId = null;
     const seconds = previousTime === 0 ? 1 / 60 : Math.min((time - previousTime) / 1_000, 0.05);
@@ -745,14 +852,12 @@ async function startBearScene(
     }
 
     const handsMoving = updateScene(seconds);
-    const idleEntering = !document.hidden && activeIdle !== null
-      && time - activeIdle.startedAt < idleEnterDuration(activeIdle.kind);
-    if (keysMoving || handsMoving || sweat || idleExit || idleEntering || pendingSleep || characterSwitch || entranceStartedAt !== null || (exitStartedAt !== null && performance.now() - exitStartedAt < exitMs)) {
+    if (keysMoving || handsMoving || sweat || claude.animating(time) || idleExit || isIdleEntering(time) || pendingIdle || characterSwitch || entranceStartedAt !== null || (exitStartedAt !== null && performance.now() - exitStartedAt < exitMs)) {
       frameId = requestAnimationFrame(animate);
     }
     else {
       previousTime = 0;
-      if (!activeIdle && !idleExit && !pendingSleep) scheduleIdleTick(performance.now());
+      if (!activeIdle && !idleExit && !pendingIdle) scheduleIdleTick(performance.now());
     }
   }
 
@@ -767,7 +872,7 @@ async function startBearScene(
       if (motion.progress === 0) motions.delete(key);
     }
     updateScene(changeKeySeconds, true);
-    if (!reducedMotion.matches && (sweat || idleExit || pendingSleep || characterSwitch || entranceStartedAt !== null || exitStartedAt !== null)) scheduleMotion();
+    if (!reducedMotion.matches && (sweat || idleExit || pendingIdle || isIdleEntering(performance.now()) || characterSwitch || entranceStartedAt !== null || exitStartedAt !== null)) scheduleMotion();
   }
 
   function scheduleMotion(): void {
@@ -800,8 +905,14 @@ async function startBearScene(
     }, rapidKeyGapMs + sweatFadeMs);
   }
 
+  function isClaudeSource(source: string): boolean {
+    return source.startsWith('claude:');
+  }
+
   function hold(source: string, key: KeyPlacement, fromKeyboard = false): void {
     if (inputs.has(source)) return;
+    const quiet = isClaudeSource(source);
+    if (!quiet) lastUserKeyAt = performance.now();
     if (fromKeyboard) recordKeyPress();
     const motion = motions.get(key) ?? { key, holds: 0, progress: 0, completingTap: false };
     inputs.set(source, motion);
@@ -812,6 +923,11 @@ async function startBearScene(
     motion.completingTap = true;
     motions.delete(key);
     motions.set(key, motion);
+    // Claude 代敲的键不投影、不播报，免得刷屏。
+    if (quiet) {
+      scheduleMotion();
+      return;
+    }
     if (projectionEnabled && !fishingFrameVisible && !characterSwitch && entranceStartedAt === null) {
       showKeyProjection(projectionLayer, key, character, workstation.devicesFacePet);
     }
@@ -822,7 +938,92 @@ async function startBearScene(
     const motion = inputs.get(source);
     if (!motion) return;
     inputs.delete(source);
-    if (--motion.holds === 0) updateInput(motion);
+    if (--motion.holds > 0) return;
+    if (isClaudeSource(source)) scheduleMotion();
+    else updateInput(motion);
+  }
+
+  function claudeTypingAllowed(now: number): boolean {
+    if (claude.status.state !== 'busy' || document.hidden || reducedMotion.matches) return false;
+    if (activeIdle || idleExit || pendingIdle || characterSwitch || entranceStartedAt !== null || exitStartedAt !== null) return false;
+    if (headRubGesture || cheekPinchGesture || cheekPinch.amount > 0 || pendingKeyTap || mouseIdleTimer !== undefined) return false;
+    if (now - lastUserKeyAt < claudeUserQuietMs) return false;
+    for (const source of inputs.keys()) if (!isClaudeSource(source)) return false;
+    return true;
+  }
+
+  function keepClaudeSweat(now: number): void {
+    sweat = { startedAt: sweat?.startedAt ?? now, lastPressAt: now };
+    window.clearTimeout(sweatIdleTimer);
+    sweatIdleTimer = window.setTimeout(() => {
+      clearSweat();
+      scheduleMotion();
+    }, rapidKeyGapMs + sweatFadeMs);
+  }
+
+  function claudeTypeTick(): void {
+    claudeTypingTimer = undefined;
+    if (claude.status.state !== 'busy') return;
+    const now = performance.now();
+    if (claudeTypingAllowed(now)) {
+      if (claudeBusySince !== null && now - claudeBusySince > claudeSweatAfterMs) keepClaudeSweat(now);
+      if (now >= claudePauseUntil) {
+        if (Math.random() < claudePauseChance) {
+          claudePauseUntil = now + 800 + Math.random() * 1_400;
+        } else {
+          const code = claudeTypingCodes[Math.floor(Math.random() * claudeTypingCodes.length)];
+          const key = keyForCode(code);
+          if (key) {
+            const source = `claude:${claudeTapSeq++}`;
+            hold(source, key);
+            window.setTimeout(() => release(source), 60 + Math.random() * 50);
+          }
+        }
+      }
+    }
+    claudeTypingTimer = window.setTimeout(claudeTypeTick, claudeTapMinMs + Math.random() * claudeTapSpreadMs);
+  }
+
+  function updateClaudeTyping(): void {
+    if (claude.status.state === 'busy') {
+      if (claudeTypingTimer === undefined) claudeTypingTimer = window.setTimeout(claudeTypeTick, 200);
+    } else {
+      window.clearTimeout(claudeTypingTimer);
+      claudeTypingTimer = undefined;
+    }
+  }
+
+  function applyClaudeStatus(next: ClaudeStatus): void {
+    const now = performance.now();
+    const wasActive = claude.status.state !== 'idle';
+    const active = next.state !== 'idle';
+    claude.setStatus(next);
+    if (active && !wasActive) {
+      claudeBusySince = now;
+      // 随机待机让位给干活；手动选的待机照常演完，气泡叠在上面。
+      if (activeIdle && !activeIdle.manual) wakeFromIdle();
+      else if (pendingIdle && !pendingIdle.manual) pendingIdle = null;
+    } else if (!active) {
+      claudeBusySince = null;
+    }
+    updateClaudeTyping();
+    if (reducedMotion.matches) render();
+    else scheduleMotion();
+  }
+
+  function notifyClaudeDone(done: ClaudeDone): void {
+    const now = performance.now();
+    claude.notifyDone(done.ok, now);
+    const project = done.cwdName ? `（${done.cwdName}）` : '';
+    status.textContent = done.ok ? `Claude 完成了任务${project}` : `Claude 的任务出错了${project}`;
+    window.clearTimeout(claudeDoneTimer);
+    // 减少动态效果时不跑逐帧动画，靠定时器在到期时重绘一次。
+    claudeDoneTimer = window.setTimeout(() => {
+      if (reducedMotion.matches) render();
+      else scheduleMotion();
+    }, (claude.doneEndsIn(now) ?? 0) + 30);
+    if (reducedMotion.matches) render();
+    else scheduleMotion();
   }
 
   function preserveBrowserShortcut(event: KeyboardEvent): boolean {
@@ -831,7 +1032,7 @@ async function startBearScene(
 
   window.addEventListener('keydown', (event) => {
     if (!inputEnabled || exitStartedAt !== null) return;
-    recordActivity();
+    recordActivity(true);
     if (event.target instanceof Element && header.contains(event.target)
       && (event.code === 'Space' || event.code === 'Enter' || event.code.startsWith('Arrow'))) return;
     const key = keyForCode(event.code);
@@ -856,7 +1057,8 @@ async function startBearScene(
   }
 
   function moveMouse(deltaX: number, deltaY: number): void {
-    if (headRubGesture || cheekPinchGesture) return;
+    // 手动待机时不让爪子去够鼠标，否则会边表演边握鼠标。
+    if (headRubGesture || cheekPinchGesture || isManualIdle()) return;
     if (!keyForMousePaw(true)) {
       // 换算桌面上的相对位移，在键盘左侧给鼠标留一小块活动范围。
       const dx = deltaX * scene.width / Math.max(1, canvas.clientWidth) * 0.18;
@@ -1016,7 +1218,15 @@ async function startBearScene(
       if (event.isPrimary) void petWindow?.startDragging();
       return;
     }
+    if (isManualIdle()) recordActivity(true);
     const point = scenePoint(event);
+    // 点一下桌宠就收起完成气泡；点在气泡上只收起，不拖动也不敲键。
+    const onBubble = claude.hitTest(point.x, point.y, performance.now());
+    if (claude.dismissDone(performance.now())) {
+      if (reducedMotion.matches) render();
+      else scheduleMotion();
+      if (onBubble) return;
+    }
     const key = fishingFrameVisible || characterSwitch || entranceStartedAt !== null
       ? undefined : keyAtPoint(point.x, point.y, workstation.devicesFacePet);
     if (!key) {
@@ -1058,9 +1268,9 @@ async function startBearScene(
   };
   window.addEventListener('pointerup', endPointer);
   window.addEventListener('pointercancel', endPointer);
-  window.addEventListener('pointerdown', recordActivity);
-  window.addEventListener('pointerup', recordActivity);
-  window.addEventListener('wheel', recordActivity, { passive: true });
+  window.addEventListener('pointerdown', () => recordActivity());
+  window.addEventListener('pointerup', () => recordActivity());
+  window.addEventListener('wheel', () => recordActivity(), { passive: true });
   canvas.addEventListener('lostpointercapture', (event) => {
     const isGesture = cheekPinchGesture?.pointerId === event.pointerId || headRubGesture?.pointerId === event.pointerId || pendingKeyTap?.pointerId === event.pointerId;
     if (!isGesture || (event.buttons & 1) === 0) endPointer(event);
@@ -1119,7 +1329,7 @@ async function startBearScene(
     void petWindow.listen<PetAction>('pet-input', ({ payload }) => {
       if (payload.kind === 'reset') nativeMouse = false;
       if (!inputEnabled || document.hidden || exitStartedAt !== null) return;
-      if (payload.kind !== 'reset') recordActivity();
+      if (payload.kind !== 'reset') recordActivity('down' in payload && payload.down);
       if (payload.kind === 'mouse') {
         nativeMouse = true;
         moveMouse(payload.dx, payload.dy);
@@ -1135,6 +1345,12 @@ async function startBearScene(
           if (key) hold(source, key, true);
         }
       }
+    });
+    void petWindow.listen<IdleKind>('pet-play-idle', ({ payload }) => playIdle(payload));
+    void petWindow.listen<ClaudeStatus>('claude-status', ({ payload }) => applyClaudeStatus(payload));
+    void petWindow.listen<ClaudeDone>('claude-done', ({ payload }) => notifyClaudeDone(payload));
+    void tauri!.core.invoke<ClaudeStatus>('get_claude_status').then(applyClaudeStatus, (error: unknown) => {
+      console.error('读取 Claude 状态失败', error);
     });
     void petWindow.listen('pet-exit', () => {
       if (exitStartedAt !== null) return;
@@ -1160,8 +1376,9 @@ async function startBearScene(
   });
   reducedMotion.addEventListener('change', () => {
     projectionLayer.replaceChildren();
+    updateClaudeTyping();
     finishMotion();
-    if (activeIdle !== null || pendingSleep) updateIdleScene();
+    if (activeIdle !== null || pendingIdle) updateIdleScene();
   });
   new ResizeObserver(resizeCanvas).observe(canvas);
   window.addEventListener('resize', resizeCanvas);
