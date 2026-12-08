@@ -60,7 +60,15 @@
           </select>
         </label>
         <button type="button" id="stats-debug" class="projection-setting">今日统计</button>
-        <button type="button" id="visit-debug" class="projection-setting">串门</button>
+        <label class="projection-setting">串门
+          <select id="visit-debug">
+            <option value="">选择…</option>
+            <option value="random">随便捣乱</option>
+            <option value="bonk">扔纸团</option>
+            <option value="note">贴便利贴</option>
+            <option value="lights">关灯</option>
+          </select>
+        </label>
       </header>
       <div class="scene-stage">
         <canvas id="bear-scene" width="600" height="500" role="img" aria-label="一二坐在键盘和鼠标前">

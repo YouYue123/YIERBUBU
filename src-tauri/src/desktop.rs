@@ -840,6 +840,14 @@ impl IdleKind {
 const IDLE_ITEM_PREFIX: &str = "idle:";
 #[cfg(any(windows, target_os = "macos"))]
 const SCENE_ITEM_PREFIX: &str = "scene:";
+/// 串门子菜单：id 后缀与前端 `Prank` 一致，"random" 表示随便挑一个。
+const VISIT_ITEM_PREFIX: &str = "visit:";
+const VISIT_PRANKS: [(&str, &str); 4] = [
+    ("random", "随便捣乱"),
+    ("bonk", "扔纸团"),
+    ("note", "贴便利贴"),
+    ("lights", "关灯"),
+];
 
 /// Builds the pet menu from the current state. The tray and the right-click popup both use it.
 #[cfg(any(windows, target_os = "macos"))]
@@ -850,6 +858,14 @@ fn build_pet_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         Character::一二 => "叫布布来串门",
         Character::布布 => "叫一二来串门",
     };
+    let mut visit_menu = SubmenuBuilder::new(app, visit_label);
+    for (index, (id, label)) in VISIT_PRANKS.into_iter().enumerate() {
+        visit_menu = visit_menu.text(format!("{VISIT_ITEM_PREFIX}{id}"), label);
+        if index == 0 {
+            visit_menu = visit_menu.separator();
+        }
+    }
+    let visit_menu = visit_menu.build()?;
     let item_id = |kind: IdleKind| format!("{IDLE_ITEM_PREFIX}{}", kind.name());
     let mut idle_menu = SubmenuBuilder::new(app, "待机动作");
     for kind in IdleKind::SHORT.into_iter().filter(|kind| kind.available_for(character)) {
@@ -884,7 +900,7 @@ fn build_pet_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         .separator()
         .item(&idle_menu)
         .text("stats", "今日统计牌")
-        .text("visit", visit_label)
+        .item(&visit_menu)
         .separator()
         .item(&scene_menu)
         .separator()
@@ -915,8 +931,11 @@ fn menu_action(app: &AppHandle, id: &str) -> Option<MenuAction> {
         "click-through" => MenuAction::EnablePassThrough,
         "reset-position" => MenuAction::Reset,
         "stats" => MenuAction::Stats,
-        "visit" => MenuAction::Visit,
         "quit" => MenuAction::Quit,
+        _ if id.starts_with(VISIT_ITEM_PREFIX) => {
+            let name = &id[VISIT_ITEM_PREFIX.len()..];
+            MenuAction::Visit(VISIT_PRANKS.into_iter().find(|(prank, _)| *prank == name)?.0)
+        }
         _ if id.starts_with(SCENE_ITEM_PREFIX) => {
             let name = &id[SCENE_ITEM_PREFIX.len()..];
             MenuAction::Scene(SceneChoice::ALL.into_iter().find(|choice| choice.id() == name)?)
@@ -965,7 +984,8 @@ pub enum MenuAction {
     Scene(SceneChoice),
     /// 显示或收起桌宠右上方的今日统计挂牌。
     Stats,
-    Visit,
+    /// 另一位角色来捣乱；参数是捣乱方式（或 "random"）。
+    Visit(&'static str),
     Quit,
     PlayIdle(IdleKind),
 }
@@ -1034,11 +1054,11 @@ pub fn run_menu_action(app: &AppHandle, action: MenuAction) -> Result<(), String
                 }
                 window.emit("pet-stats", ())?;
             }
-            MenuAction::Visit => {
+            MenuAction::Visit(prank) => {
                 if !desktop.visible.load(Ordering::Relaxed) {
                     set_visible(&window, &desktop, true)?;
                 }
-                window.emit("pet-visit", ())?;
+                window.emit("pet-visit", prank)?;
             }
             MenuAction::PlayIdle(kind) => {
                 // Only show a hidden pet: showing a visible one would steal focus on macOS.

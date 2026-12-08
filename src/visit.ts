@@ -1,299 +1,339 @@
-import {
-  drawBearScene, drawSceneChair, drawWorkstation, ink, type Character, type PawMotion, type Workstation,
-} from './bearScene';
-import { bell, clamp, clipAboveKeyboard, easeInCubic, easeOutBack, smoothStep } from './drawUtils';
-import { deskIdlePoseAt } from './idleActions';
-import { keyForCode, keyPoint } from './keyboard';
-import { drawMakeupFrame } from './makeup';
-import { makeupDurationMs } from './makeupMotion';
-import { nosePickDurationMs } from './nosePick';
+import { drawBearScene, ink, type Character, type HeadRubMotion, type Workstation } from './bearScene';
+import { bell, clamp, easeInCubic, easeOutCubic, smoothStep } from './drawUtils';
 
-// 串门：桌宠先缩到键盘后面，另一位从键盘后冒出来表演一个小把戏，再缩回去换桌宠回来。
-// 画面上始终只有一个角色。
+// 串门捣乱：另一位始终躲在画面外，只听得见「嘿嘿」，捣乱全靠道具。
+// 桌宠照常坐着挨捣乱，最后气鼓鼓地「哼」一声。
 
-export type VisitTrick = 'signature' | 'juggle';
+export const pranks = ['bonk', 'note', 'lights'] as const;
+export type Prank = typeof pranks[number];
 
 export interface Visit {
   host: Character;
   guest: Character;
-  trick: VisitTrick;
+  prank: Prank;
   startedAt: number;
-  // 敲键打断时把把戏截短到这一刻，直接进入离场。
+  // 敲键打断时把捣乱截短到这一刻，直接进入「哼」。
   cutAt?: number;
 }
 
-const duckMs = 620;
-const popMs = 760;
-const hiddenDy = 330;
-const juggleMs = 6_000;
+const reactionMs = 1_800;
+const prankMs: Record<Prank, number> = { bonk: 2_600, note: 3_200, lights: 3_000 };
 const noRub = { x: 0, y: 0, amount: 0 };
 
 export function otherCharacter(character: Character): Character {
   return character === '一二' ? '布布' : '一二';
 }
 
-function trickDuration(visit: Visit): number {
-  if (visit.trick === 'juggle') return juggleMs + 700;
-  return (visit.guest === '一二' ? makeupDurationMs : nosePickDurationMs) + 400;
+export function randomPrank(): Prank {
+  return pranks[Math.floor(Math.random() * pranks.length)];
 }
 
-function trickLength(visit: Visit): number {
-  return visit.cutAt === undefined ? trickDuration(visit) : Math.min(trickDuration(visit), visit.cutAt);
+export function isPrank(value: unknown): value is Prank {
+  return pranks.includes(value as Prank);
 }
 
-const trickStart = duckMs + popMs;
+function prankLength(visit: Visit): number {
+  const full = prankMs[visit.prank];
+  return visit.cutAt === undefined ? full : Math.min(full, visit.cutAt);
+}
 
 export function visitDuration(visit: Visit): number {
-  return trickStart + trickLength(visit) + duckMs + popMs;
+  return prankLength(visit) + reactionMs;
 }
 
-// 把把戏截到当前进度；已经在离场阶段就不变。
+// 把捣乱截到当前进度；已经在「哼」阶段就不变。
 export function cutVisit(visit: Visit, elapsedMs: number): void {
-  const trickElapsed = elapsedMs - trickStart;
-  if (trickElapsed < trickLength(visit)) visit.cutAt = Math.max(0, trickElapsed);
+  if (elapsedMs < prankLength(visit)) visit.cutAt = Math.max(0, elapsedMs);
 }
 
 export function visitLabel(visit: Visit): string {
-  return `${visit.guest}来串门了`;
-}
-
-function drawDucking(ctx: CanvasRenderingContext2D, character: Character, workstation: Workstation, hidden: number): void {
-  drawSceneChair(ctx, character);
-  if (hidden < 1) {
-    ctx.save();
-    clipAboveKeyboard(ctx, -0.5);
-    ctx.translate(0, hiddenDy * hidden);
-    drawBearScene(ctx, null, null, workstation, character, 'left', noRub, null, undefined, 1, null, true);
-    ctx.restore();
-  }
-  drawWorkstation(ctx, workstation, character);
+  const action = { bonk: '朝{host}扔纸团', note: '往{host}脸上贴便利贴', lights: '把{host}的灯关了' }[visit.prank];
+  return `${visit.guest}${action.replace('{host}', visit.host)}`;
 }
 
 export function drawVisit(ctx: CanvasRenderingContext2D, visit: Visit, elapsedMs: number, workstation: Workstation): void {
-  const trickMs = trickLength(visit);
-  const leaveStart = trickStart + trickMs;
+  const length = prankLength(visit);
   const t = elapsedMs;
+  const p = Math.min(t, length);
+  const done = t >= length;
 
-  if (t < duckMs) {
-    drawDucking(ctx, visit.host, workstation, easeInCubic(t / duckMs));
-  } else if (t < trickStart) {
-    drawDucking(ctx, visit.guest, workstation, 1 - easeOutBack(clamp((t - duckMs) / popMs), 1.4));
-  } else if (t < leaveStart) {
-    drawTrick(ctx, visit, t - trickStart, workstation);
-  } else if (t < leaveStart + duckMs) {
-    drawDucking(ctx, visit.guest, workstation, easeInCubic((t - leaveStart) / duckMs));
-  } else {
-    drawDucking(ctx, visit.host, workstation, 1 - easeOutBack(clamp((t - leaveStart - duckMs) / popMs), 1.4));
+  if (visit.prank === 'bonk') drawBonk(ctx, visit.host, p, done, workstation);
+  else if (visit.prank === 'note') drawNote(ctx, visit.host, p, done, t - length, workstation);
+  else drawLights(ctx, visit.host, p, done, workstation);
+
+  // 躲在左边画面外偷笑。
+  const giggleAt = { bonk: 900, note: 900, lights: 500 }[visit.prank];
+  const giggle = done ? bell(t, length - 400, length, length + 700) : bell(t, giggleAt, giggleAt + 250, length + 600);
+  if (giggle > 0) drawBubble(ctx, '嘿嘿～', giggle, 24, 70, 'left');
+  const huff = bell(t, length + 150, length + 450, length + reactionMs);
+  if (huff > 0) {
+    drawBubble(ctx, '哼！', huff, 470, 128, 'left');
+    drawAngerMark(ctx, 432, 96, huff, t);
   }
-
-  const hello = bell(t, duckMs + popMs * 0.5, trickStart + 250, trickStart + 1_900);
-  if (hello > 0) drawBubble(ctx, `${visit.guest}来串门啦～`, hello);
-  const bye = bell(t, leaveStart - 500, leaveStart, leaveStart + duckMs * 0.8);
-  if (bye > 0) drawBubble(ctx, '拜拜～', bye);
 }
 
-function drawTrick(ctx: CanvasRenderingContext2D, visit: Visit, elapsedMs: number, workstation: Workstation): void {
-  if (visit.trick === 'signature') {
-    const kind = visit.guest === '一二' ? 'makeup' : 'nosePick';
-    const idle = deskIdlePoseAt(kind, elapsedMs, false, visit.guest);
-    if (idle?.kind === 'makeup') {
-      drawMakeupFrame(ctx, workstation, idle.pose);
-      return;
-    }
-    drawBearScene(ctx, null, null, workstation, visit.guest, 'left', noRub, null, undefined, 1,
-      idle?.kind === 'nosePick' ? idle : null);
-    return;
+// 被砸、被贴时头一缩、眯成 >_<。
+function flinch(amount: number, x = 8, y = 26): HeadRubMotion {
+  return { x: x * amount, y: y * amount, amount: clamp(amount), noPaw: true };
+}
+
+// ---- 扔纸团：从左边飞进来砸中脑袋，弹开掉出画面，头上冒星星。
+const bonkHitMs = 650;
+const bonkPoint = { x: 228, y: 92 };
+
+function drawBonk(ctx: CanvasRenderingContext2D, host: Character, p: number, done: boolean, workstation: Workstation): void {
+  const hit = bell(p, bonkHitMs - 40, bonkHitMs + 80, bonkHitMs + 700);
+  drawBearScene(ctx, null, null, workstation, host, 'left', done ? noRub : flinch(hit), null);
+  if (done) return;
+
+  let ball: { x: number; y: number; spin: number } | null = null;
+  if (p < bonkHitMs) {
+    const u = p / bonkHitMs;
+    ball = { x: -40 + (bonkPoint.x + 40) * u, y: 230 + (bonkPoint.y - 230) * u - 120 * 4 * u * (1 - u) * 0.6, spin: u * 6 };
+  } else if (p < bonkHitMs + 900) {
+    const u = (p - bonkHitMs) / 900;
+    ball = { x: bonkPoint.x - 170 * u, y: bonkPoint.y - 70 * u + 520 * u * u, spin: 6 - u * 8 };
   }
-  drawJuggling(ctx, visit.guest, elapsedMs, workstation);
+  if (ball) drawPaperBall(ctx, ball.x, ball.y, ball.spin);
+
+  const pop = bell(p, bonkHitMs, bonkHitMs + 90, bonkHitMs + 650);
+  if (pop > 0) drawPopText(ctx, '咚', bonkPoint.x - 30, bonkPoint.y - 30, pop);
+  const dizzy = bell(p, bonkHitMs + 100, bonkHitMs + 400, prankMs.bonk);
+  if (dizzy > 0) drawDizzyStars(ctx, p, dizzy);
 }
 
-// 零食杂耍：两只前爪搭在键盘上，三样零食在两爪之间交替抛接。
-const catchKeys = { left: keyForCode('KeyS')!, right: keyForCode('KeyL')! };
-const catchLift = 58;
-const throwHeight = 160;
-const snackScale = 1.9;
-const throwMs = 1_000;
-const snackKinds = ['mochi', 'cookie', 'strawberry'] as const;
-type Snack = typeof snackKinds[number];
-
-interface SnackFlight {
-  snack: Snack;
-  x: number;
-  y: number;
-  spin: number;
-  alpha: number;
-  scale: number;
-}
-
-interface JuggleFrame {
-  flights: SnackFlight[];
-  sparkles: { x: number; y: number; pop: number }[];
-  // 每只爪接到零食时往下一压。
-  dip: { left: number; right: number };
-}
-
-function catchPoint(side: 'left' | 'right'): { x: number; y: number } {
-  const point = keyPoint(catchKeys[side], 0);
-  return { x: point.x, y: point.y - catchLift };
-}
-
-function juggleFrame(elapsedMs: number): JuggleFrame {
-  const frame: JuggleFrame = { flights: [], sparkles: [], dip: { left: 0, right: 0 } };
-  const left = catchPoint('left');
-  const right = catchPoint('right');
-  snackKinds.forEach((snack, index) => {
-    const local = elapsedMs - (index / snackKinds.length) * throwMs;
-    if (local < 0) return;
-    const throwIndex = Math.floor(local / throwMs);
-    const u = (local - throwIndex * throwMs) / throwMs;
-    const lastThrow = Math.floor((juggleMs - (index / snackKinds.length) * throwMs) / throwMs);
-    if (throwIndex > lastThrow) return;
-    const rightward = (throwIndex + index) % 2 === 0;
-    const from = rightward ? left : right;
-    const to = rightward ? right : left;
-    const x = from.x + (to.x - from.x) * u;
-    const y = from.y + (to.y - from.y) * u - throwHeight * 4 * u * (1 - u);
-    let alpha = 1;
-    let scale = 1;
-    if (throwIndex === 0) {
-      // 第一抛从爪心里啵地冒出来。
-      const appear = smoothStep(u / 0.18);
-      scale = 0.4 + 0.6 * appear;
-      alpha = appear;
-    }
-    if (throwIndex === lastThrow) {
-      const pop = smoothStep((u - 0.8) / 0.2);
-      alpha *= 1 - pop;
-      scale *= 1 + 0.6 * pop;
-      if (pop > 0) frame.sparkles.push({ x, y, pop });
-    }
-    // 落进爪心那一下（以及抛出前那一下）都压一压。
-    const landing = bell(u, 0.82, 1, 1.12);
-    const launch = throwIndex > 0 ? bell(u, -0.12, 0, 0.14) : 0;
-    const landingSide = rightward ? 'right' : 'left';
-    const launchSide = rightward ? 'left' : 'right';
-    frame.dip[landingSide] = Math.max(frame.dip[landingSide], landing);
-    frame.dip[launchSide] = Math.max(frame.dip[launchSide], launch);
-    frame.flights.push({ snack, x, y, spin: (throwIndex + u) * (rightward ? 1 : -1) * Math.PI, alpha, scale });
-  });
-  return frame;
-}
-
-function drawJuggling(ctx: CanvasRenderingContext2D, guest: Character, elapsedMs: number, workstation: Workstation): void {
-  const frame = juggleFrame(elapsedMs);
-  // 前爪先伸到键盘上准备接，结束后放回去。
-  const ready = smoothStep(elapsedMs / 280) * (1 - smoothStep((elapsedMs - juggleMs - 80) / 380));
-  const paw = (side: 'left' | 'right'): PawMotion => ({
-    aim: keyPoint(catchKeys[side], frame.dip[side] * 0.8),
-    swing: ready,
-    pressDepth: frame.dip[side] * 0.8,
-  });
-  drawBearScene(ctx, paw('left'), paw('right'), workstation, guest, 'left', noRub, null);
-  for (const flight of frame.flights) drawSnack(ctx, flight);
-  for (const sparkle of frame.sparkles) drawPopSparkle(ctx, sparkle.x, sparkle.y, sparkle.pop);
-}
-
-function drawSnack(ctx: CanvasRenderingContext2D, { snack, x, y, spin, alpha, scale }: SnackFlight): void {
-  if (alpha <= 0.01) return;
+function drawPaperBall(ctx: CanvasRenderingContext2D, x: number, y: number, spin: number): void {
   ctx.save();
-  ctx.globalAlpha *= alpha;
   ctx.translate(x, y);
   ctx.rotate(spin);
-  ctx.scale(scale * snackScale, scale * snackScale);
-  ctx.lineWidth = 1.9;
+  ctx.lineWidth = 3;
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
   ctx.strokeStyle = ink;
-  if (snack === 'mochi') {
-    ctx.fillStyle = '#ffd3de';
-    ctx.beginPath();
-    ctx.ellipse(0, 0, 16, 14, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.ellipse(-5, -5, 4.5, 3, -0.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = ink;
-    ctx.beginPath();
-    ctx.arc(-5, 2, 1.6, 0, Math.PI * 2);
-    ctx.arc(5, 2, 1.6, 0, Math.PI * 2);
-    ctx.fill();
-  } else if (snack === 'cookie') {
-    ctx.fillStyle = '#e9b46d';
-    ctx.beginPath();
-    ctx.arc(0, 0, 15, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#6b3a24';
-    for (const [cx, cy] of [[-6, -4], [5, -6], [2, 5], [-4, 7], [8, 2]]) {
-      ctx.beginPath();
-      ctx.arc(cx, cy, 2.2, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  } else {
-    const berry = new Path2D('M 0 15 C -14 8 -16 -6 -8 -9 C -4 -10.5 4 -10.5 8 -9 C 16 -6 14 8 0 15 Z');
-    ctx.fillStyle = '#f0596b';
-    ctx.fill(berry);
-    ctx.stroke(berry);
-    ctx.fillStyle = '#ffe9a8';
-    for (const [cx, cy] of [[-5, -2], [4, -3], [0, 4], [-3, 9], [5, 5]]) {
-      ctx.beginPath();
-      ctx.ellipse(cx, cy, 1.1, 1.6, 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    const leaves = new Path2D('M -9 -9 L -3 -15 L 0 -10 L 3 -15 L 9 -9 Z');
-    ctx.fillStyle = '#6cbf6a';
-    ctx.fill(leaves);
-    ctx.stroke(leaves);
-  }
+  ctx.fillStyle = '#fbf7ee';
+  const ball = new Path2D('M -22 -6 L -14 -20 L 2 -24 L 17 -16 L 24 0 L 18 16 L 2 23 L -15 19 L -24 6 Z');
+  ctx.fill(ball);
+  ctx.stroke(ball);
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = 'rgba(72, 36, 28, 0.55)';
+  ctx.beginPath();
+  ctx.moveTo(-12, -10); ctx.lineTo(0, -2); ctx.lineTo(12, -9);
+  ctx.moveTo(0, -2); ctx.lineTo(-3, 13);
+  ctx.moveTo(6, 6); ctx.lineTo(15, 4);
+  ctx.stroke();
   ctx.restore();
 }
 
-function drawPopSparkle(ctx: CanvasRenderingContext2D, x: number, y: number, pop: number): void {
+function drawDizzyStars(ctx: CanvasRenderingContext2D, p: number, visibility: number): void {
   ctx.save();
-  ctx.globalAlpha *= 1 - pop;
-  ctx.strokeStyle = '#f2a33a';
-  ctx.lineWidth = 3;
-  ctx.lineCap = 'round';
-  const inner = 22 + 22 * pop;
-  const outer = inner + 14;
-  for (let i = 0; i < 6; i += 1) {
-    const angle = (i / 6) * Math.PI * 2;
-    ctx.beginPath();
-    ctx.moveTo(x + Math.cos(angle) * inner, y + Math.sin(angle) * inner);
-    ctx.lineTo(x + Math.cos(angle) * outer, y + Math.sin(angle) * outer);
-    ctx.stroke();
+  ctx.globalAlpha *= clamp(visibility * 1.5);
+  for (let i = 0; i < 3; i += 1) {
+    const angle = p / 260 + (i * Math.PI * 2) / 3;
+    const x = bonkPoint.x + 10 + Math.cos(angle) * 58;
+    const y = bonkPoint.y - 6 + Math.sin(angle) * 16;
+    drawStar(ctx, x, y, 11);
   }
   ctx.restore();
 }
 
-function drawBubble(ctx: CanvasRenderingContext2D, text: string, visibility: number): void {
+function drawStar(ctx: CanvasRenderingContext2D, x: number, y: number, size: number): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.beginPath();
+  for (let i = 0; i < 10; i += 1) {
+    const r = i % 2 === 0 ? size : size * 0.45;
+    const a = -Math.PI / 2 + (i * Math.PI) / 5;
+    ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+  }
+  ctx.closePath();
+  ctx.fillStyle = '#ffd34d';
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = 2.2;
+  ctx.lineJoin = 'round';
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawPopText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, visibility: number): void {
+  ctx.save();
+  ctx.globalAlpha *= clamp(visibility * 1.4);
+  ctx.translate(x, y);
+  ctx.rotate(-0.18);
+  ctx.scale(0.7 + 0.4 * easeOutCubic(clamp(visibility * 1.5)), 0.7 + 0.4 * easeOutCubic(clamp(visibility * 1.5)));
+  ctx.font = '900 34px "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 7;
+  ctx.strokeStyle = '#fffaf3';
+  ctx.strokeText(text, 0, 0);
+  ctx.fillStyle = '#e5484d';
+  ctx.fillText(text, 0, 0);
+  ctx.restore();
+}
+
+// ---- 贴便利贴：一张便利贴转着飞来「啪」地贴在脸上，桌宠甩甩头把它甩掉。
+const noteStickMs = 600;
+const noteSpot = { x: 270, y: 168 };
+const shakeStart = 1_700;
+
+function drawNote(
+  ctx: CanvasRenderingContext2D, host: Character, p: number, done: boolean, after: number, workstation: Workstation,
+): void {
+  const slap = bell(p, noteStickMs - 30, noteStickMs + 60, noteStickMs + 500);
+  const shakeU = clamp((p - shakeStart) / 900);
+  const shaking = p >= shakeStart && !done;
+  const shake = shaking ? Math.sin(shakeU * Math.PI * 6) * (1 - shakeU) : 0;
+  const rub = done ? noRub : shaking
+    ? { x: 46 * shake, y: 8, amount: smoothStep(bell(shakeU, 0, 0.08, 1) * 3), noPaw: true }
+    : flinch(slap, 4, 18);
+  drawBearScene(ctx, null, null, workstation, host, 'left', rub, null);
+
+  // 便利贴的位置：飞入 -> 贴住（跟着甩头）-> 被甩飞落下。
+  let note: { x: number; y: number; angle: number; alpha: number } | null = null;
+  if (p < noteStickMs) {
+    const u = easeOutCubic(p / noteStickMs);
+    note = { x: -60 + (noteSpot.x + 60) * u, y: 90 + (noteSpot.y - 90) * u, angle: (1 - u) * -5 - 0.12, alpha: 1 };
+  } else {
+    // 被甩掉后（或被敲键打断时）飘落出画面。
+    const fallStart = shakeStart + 450;
+    const fallElapsed = done && p < fallStart ? after : p >= fallStart ? p - fallStart + (done ? after : 0) : null;
+    if (fallElapsed === null) {
+      note = { x: noteSpot.x + rub.x * 0.6, y: noteSpot.y, angle: -0.12 + rub.x * 0.004, alpha: 1 };
+    } else if (fallElapsed < 900) {
+      const u = fallElapsed / 900;
+      note = {
+        x: noteSpot.x + 30 * Math.sin(u * 7) + 60 * u,
+        y: noteSpot.y + 360 * easeInCubic(u),
+        angle: -0.12 + Math.sin(u * 7) * 0.5,
+        alpha: 1 - smoothStep((u - 0.75) / 0.25),
+      };
+    }
+  }
+  if (note) drawStickyNote(ctx, note);
+  if (!done) {
+    const pop = bell(p, noteStickMs, noteStickMs + 90, noteStickMs + 600);
+    if (pop > 0) drawPopText(ctx, '啪', noteSpot.x - 70, noteSpot.y - 70, pop);
+  }
+}
+
+function drawStickyNote(ctx: CanvasRenderingContext2D, { x, y, angle, alpha }: { x: number; y: number; angle: number; alpha: number }): void {
+  ctx.save();
+  ctx.globalAlpha *= alpha;
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.lineWidth = 2.6;
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = ink;
+  ctx.fillStyle = '#ffe680';
+  ctx.beginPath();
+  ctx.rect(-36, -36, 72, 72);
+  ctx.fill();
+  ctx.stroke();
+  // 顶部一条浅色胶边。
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+  ctx.fillRect(-34.7, -34.7, 69.4, 12);
+  // 便利贴上画了个歪歪扭扭的笑脸。
+  ctx.strokeStyle = '#d0603e';
+  ctx.lineWidth = 2.6;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.arc(-11, 2, 2.2, 0, Math.PI * 2);
+  ctx.moveTo(13.2, 2);
+  ctx.arc(11, 2, 2.2, 0, Math.PI * 2);
+  ctx.moveTo(-12, 14);
+  ctx.quadraticCurveTo(0, 24, 13, 13);
+  ctx.stroke();
+  ctx.restore();
+}
+
+// ---- 关灯：「啪嗒」一声画面变暗，黑暗里只剩桌宠眨巴的眼睛和一个问号，再「啪嗒」亮回来。
+const darkInMs = 450;
+const darkOutStart = 2_450;
+const hostEyes = { 一二: [{ x: 240, y: 236 }, { x: 344, y: 236 }], 布布: [{ x: 240, y: 236 }, { x: 344, y: 236 }] };
+
+function drawLights(ctx: CanvasRenderingContext2D, host: Character, p: number, done: boolean, workstation: Workstation): void {
+  drawBearScene(ctx, null, null, workstation, host, 'left', noRub, null);
+  const restore = done ? 1 : smoothStep((p - darkOutStart) / 300);
+  const dark = smoothStep(p / 160) * (1 - restore);
+  if (dark > 0.01) {
+    ctx.save();
+    ctx.fillStyle = `rgba(22, 20, 40, ${0.82 * dark})`;
+    ctx.fillRect(0, 0, 600, 500);
+    // 黑暗里眨巴的眼睛。
+    const blink = Math.abs(Math.sin(p / 380)) < 0.12 ? 0.2 : 1;
+    ctx.fillStyle = `rgba(255, 255, 255, ${dark})`;
+    for (const eye of hostEyes[host]) {
+      ctx.beginPath();
+      ctx.ellipse(eye.x, eye.y, 7, 9 * blink, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+    const question = bell(p, darkInMs + 300, darkInMs + 600, darkOutStart);
+    if (question > 0) drawPopText(ctx, '？', 420, 150, question);
+  }
+  const clickOff = bell(p, 0, 80, 600);
+  if (!done && clickOff > 0) drawPopText(ctx, '啪嗒', 70, 220, clickOff);
+  const clickOn = bell(p, darkOutStart, darkOutStart + 80, darkOutStart + 600);
+  if (!done && clickOn > 0) drawPopText(ctx, '啪嗒', 70, 220, clickOn);
+}
+
+function drawAngerMark(ctx: CanvasRenderingContext2D, x: number, y: number, visibility: number, t: number): void {
+  const pulse = 1 + 0.12 * Math.sin(t / 90);
+  ctx.save();
+  ctx.globalAlpha *= clamp(visibility * 1.6);
+  ctx.translate(x, y);
+  ctx.scale(1.8 * pulse, 1.8 * pulse);
+  ctx.strokeStyle = '#e5484d';
+  ctx.lineWidth = 3.4;
+  ctx.lineCap = 'round';
+  // 四段向外弯的折角，拼成「💢」青筋。
+  for (let i = 0; i < 4; i += 1) {
+    ctx.save();
+    ctx.rotate((i * Math.PI) / 2);
+    ctx.beginPath();
+    ctx.moveTo(5, -17);
+    ctx.quadraticCurveTo(5, -5, 17, -5);
+    ctx.stroke();
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+function drawBubble(
+  ctx: CanvasRenderingContext2D, text: string, visibility: number, x: number, y: number, tail: 'down' | 'left',
+): void {
   ctx.save();
   ctx.globalAlpha *= clamp(visibility * 1.6);
   ctx.font = '700 26px "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
   const width = ctx.measureText(text).width + 36;
   const height = 50;
-  const x = 22;
-  const y = 22;
   const pop = 0.85 + 0.15 * smoothStep(visibility * 2);
   ctx.translate(x + width / 2, y + height / 2);
   ctx.scale(pop, pop);
   ctx.translate(-(x + width / 2), -(y + height / 2));
   const bubble = new Path2D();
   bubble.roundRect(x, y, width, height, 22);
-  // 小尾巴指向右下方的角色。
-  bubble.moveTo(x + width - 56, y + height - 1);
-  bubble.lineTo(x + width - 30, y + height + 20);
-  bubble.lineTo(x + width - 34, y + height - 1);
   ctx.fillStyle = '#fffaf3';
   ctx.strokeStyle = ink;
   ctx.lineWidth = 3.2;
   ctx.lineJoin = 'round';
   ctx.fill(bubble);
   ctx.stroke(bubble);
-  // 把尾巴和气泡接口处的描边盖掉。
-  ctx.fillRect(x + width - 54, y + height - 3, 20, 4.5);
+  // 小尾巴是开口路径：填充盖住气泡在尾巴根部的描边，只描两条边。
+  const tailPath = new Path2D();
+  if (tail === 'down') {
+    tailPath.moveTo(x + 30, y + height - 6);
+    tailPath.lineTo(x + 40, y + height + 22);
+    tailPath.lineTo(x + 54, y + height - 6);
+  } else {
+    tailPath.moveTo(x + 6, y + 14);
+    tailPath.lineTo(x - 20, y + 36);
+    tailPath.lineTo(x + 6, y + 34);
+  }
+  ctx.fill(tailPath);
+  ctx.stroke(tailPath);
   ctx.fillStyle = ink;
   ctx.textBaseline = 'middle';
   ctx.fillText(text, x + 18, y + height / 2 + 1);

@@ -26,7 +26,7 @@ import { drawSceneBackdrop, msUntilDayPartChange, sceneFromTimeZone, type SceneC
 import { drawHolidayRoom, holidayAt, holidayHats, holidayWindowDecor, type Holiday } from './holiday';
 import { flushStats, recordKey, todayStats } from './stats';
 import { drawStatsCard, onStatsCard } from './statsCard';
-import { cutVisit, drawVisit, otherCharacter, visitDuration, visitLabel, type Visit } from './visit';
+import { cutVisit, drawVisit, isPrank, otherCharacter, randomPrank, visitDuration, visitLabel, type Prank, type Visit } from './visit';
 
 const contactProgress = 0.75;
 // 串门在随机小动作里的占比，以及设置里的开关（存本机，设置窗口和桌宠窗口共用）。
@@ -301,7 +301,11 @@ async function startBearScene(
       render();
     });
     document.querySelector<HTMLButtonElement>('#stats-debug')!.addEventListener('click', () => setStatsSign(!statsSignVisible));
-    document.querySelector<HTMLButtonElement>('#visit-debug')!.addEventListener('click', () => requestVisit());
+    const visitControl = document.querySelector<HTMLSelectElement>('#visit-debug')!;
+    visitControl.addEventListener('change', () => {
+      if (visitControl.value) requestVisit(isPrank(visitControl.value) ? visitControl.value : undefined);
+      visitControl.value = '';
+    });
     const holidayControl = document.querySelector<HTMLSelectElement>('#holiday-debug')!;
     holidayControl.addEventListener('change', () => {
       holidayOverride = holidayControl.value === '' ? null : holidayControl.value as Holiday | 'none';
@@ -747,9 +751,8 @@ async function startBearScene(
     return localStorage.getItem(visitsKey) !== 'off' && !reducedMotion.matches;
   }
 
-  function startVisit(now: number): void {
-    const guest = otherCharacter(character);
-    visit = { host: character, guest, trick: Math.random() < 0.5 ? 'signature' : 'juggle', startedAt: now };
+  function startVisit(now: number, prank: Prank = randomPrank()): void {
+    visit = { host: character, guest: otherCharacter(character), prank, startedAt: now };
     projectionLayer.replaceChildren();
     updateSceneLabel();
     status.textContent = visitLabel(visit);
@@ -766,8 +769,8 @@ async function startBearScene(
     scheduleIdleTick(now);
   }
 
-  // 菜单「叫…来串门」：手头的待机先收尾，再开始串门。
-  function requestVisit(): void {
+  // 菜单「叫…来串门」里选的捣乱方式；不指定就随便挑。
+  function requestVisit(prank?: Prank): void {
     if (visit || exitStartedAt !== null || characterSwitch || selectedCharacter !== character || reducedMotion.matches) return;
     const now = performance.now();
     endEntrance(now);
@@ -780,7 +783,7 @@ async function startBearScene(
     activeIdle = null;
     idleExit = null;
     lastActivityAt = now;
-    startVisit(now);
+    startVisit(now, prank);
   }
 
   function playIdle(kind: IdleKind): void {
@@ -1377,7 +1380,7 @@ async function startBearScene(
       updateBackdrop();
     });
     void petWindow.listen('pet-stats', () => setStatsSign(!statsSignVisible));
-    void petWindow.listen('pet-visit', () => requestVisit());
+    void petWindow.listen<string>('pet-visit', ({ payload }) => requestVisit(isPrank(payload) ? payload : undefined));
     void petWindow.listen('pet-exit', () => {
       if (exitStartedAt !== null) return;
       endEntrance();

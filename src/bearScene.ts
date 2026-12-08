@@ -41,6 +41,8 @@ export interface PawMotion {
 
 export interface HeadRubMotion extends Point {
   amount: number;
+  // 串门道具砸中时只缩头眯眼，不画揉头的爪子。
+  noPaw?: boolean;
 }
 
 interface SweatMotion {
@@ -558,7 +560,7 @@ function drawHead(
     ctx.lineWidth = 1.65;
     ctx.stroke(rubMouth);
     ctx.restore();
-    drawRubbingPaw(ctx, rub, character);
+    if (!rub.noPaw) drawRubbingPaw(ctx, rub, character);
   }
   if (whistle) drawWhistleNotes(ctx, whistle, 1 - rub.amount);
   ctx.restore();
