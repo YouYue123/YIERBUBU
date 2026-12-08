@@ -276,6 +276,105 @@ export function setFocusHeadband(on: boolean): void {
   focusHeadband = on;
 }
 
+// 节日帽子：圣诞帽、新年派对帽、春节小红帽。由 main 按日期设置。
+export type HolidayHat = 'santa' | 'party' | 'cny';
+let holidayHat: HolidayHat | null = null;
+export function setHolidayHat(hat: HolidayHat | null): void {
+  holidayHat = hat;
+}
+
+function drawHolidayHat(ctx: CanvasRenderingContext2D, hat: HolidayHat): void {
+  ctx.save();
+  ctx.strokeStyle = ink;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  ctx.lineWidth = 2.8;
+  if (hat === 'santa') {
+    // 帽身向画面左侧耷拉，避开右上方的专注挂牌。
+    ctx.fillStyle = '#e8473b';
+    ctx.beginPath();
+    ctx.moveTo(80, 40);
+    ctx.quadraticCurveTo(84, 4, 120, 0);
+    ctx.quadraticCurveTo(156, 2, 164, 40);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(108, 3);
+    ctx.quadraticCurveTo(74, -2, 56, 24);
+    ctx.lineTo(66, 29);
+    ctx.quadraticCurveTo(84, 14, 112, 18);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(57, 29, 9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.roundRect(70, 32, 104, 17, 8.5);
+    ctx.fill();
+    ctx.stroke();
+  } else if (hat === 'party') {
+    const cone = new Path2D();
+    cone.moveTo(94, 38);
+    cone.lineTo(128, -2);
+    cone.lineTo(150, 36);
+    cone.quadraticCurveTo(122, 46, 94, 38);
+    cone.closePath();
+    ctx.fillStyle = '#ffd66b';
+    ctx.fill(cone);
+    ctx.save();
+    ctx.clip(cone);
+    ctx.strokeStyle = '#ff8fb1';
+    ctx.lineWidth = 5;
+    for (const offset of [0, 13, 26]) {
+      ctx.beginPath();
+      ctx.moveTo(96, 22 - offset);
+      ctx.lineTo(152, 38 - offset);
+      ctx.stroke();
+    }
+    ctx.restore();
+    ctx.stroke(cone);
+    ctx.fillStyle = '#8fd3ff';
+    ctx.beginPath();
+    ctx.arc(128, -4, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else {
+    // 春节瓜皮小帽：红色帽身、金边、金色帽顶珠。
+    ctx.fillStyle = '#e8473b';
+    ctx.beginPath();
+    ctx.moveTo(78, 42);
+    ctx.quadraticCurveTo(80, 6, 121, 4);
+    ctx.quadraticCurveTo(162, 6, 166, 42);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = '#f5c04a';
+    ctx.lineWidth = 2;
+    for (const dx of [-22, 0, 22]) {
+      ctx.beginPath();
+      ctx.moveTo(121 + dx * 0.2, 6);
+      ctx.quadraticCurveTo(121 + dx * 1.1, 20, 121 + dx * 1.3, 34);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 2.8;
+    ctx.fillStyle = '#f5c04a';
+    ctx.beginPath();
+    ctx.roundRect(74, 33, 96, 11, 5.5);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(121, 0, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 const headbandRed = '#f26b5b';
 const headband = new Path2D('M 20 62 Q 120 44 220 62 L 220 78 Q 120 60 20 78 Z');
 
@@ -462,6 +561,7 @@ function drawHead(
   ctx.fillStyle = ink;
   if (!isBubu && !centered) oval(ctx, rightEarX, rightEarY, 16.6, 16.1, 0.35);
   if (focusHeadband) drawHeadband(ctx, outline, isBubu ? paths.cheeks : outline);
+  if (holidayHat) drawHolidayHat(ctx, holidayHat);
   if (rub.amount < 1) {
     ctx.save();
     ctx.globalAlpha *= 1 - rub.amount;

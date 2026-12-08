@@ -1,7 +1,7 @@
 import './style.css';
 import { keyAtPoint, keyForCode, keyPoint, keyPosition, type KeyPlacement } from './keyboard';
 import { mouseGripPoint, mouseHome, type MousePosition } from './mouse';
-import { drawBearScene, drawSceneChair, scene, setFocusHeadband, type Character, type HeadHitArea, type HeadRubMotion, type PawMotion } from './bearScene';
+import { drawBearScene, drawSceneChair, scene, setFocusHeadband, setHolidayHat, type Character, type HeadHitArea, type HeadRubMotion, type PawMotion } from './bearScene';
 import { drawFishingFrame, fishingEntryFrame, fishingFrameMs } from './fishing';
 import { fishingChairMotion, fishingEnterMs, fishingHandoff } from './fishingChairMotion';
 import { smoothStep } from './drawUtils';
@@ -23,6 +23,7 @@ import { drawCheekPinchFrame, type CheekPinchMotion } from './cheekPinch';
 import { showKeyProjection } from './keyProjection';
 import { tauri, type PetPreferences, type PetSettings } from './desktopApi';
 import { drawSceneBackdrop, msUntilDayPartChange, sceneFromTimeZone, type SceneChoice, type SceneId } from './scene';
+import { drawHolidayRoom, holidayAt, holidayHats, holidayWindowDecor, type Holiday } from './holiday';
 import { breakMs, drawFocusTimer, focusMs, focusRingMs, onFocusSign, onFocusSignClose, type FocusPhase } from './focusTimer';
 
 const contactProgress = 0.75;
@@ -294,6 +295,11 @@ async function startBearScene(
       }
       render();
     });
+    const holidayControl = document.querySelector<HTMLSelectElement>('#holiday-debug')!;
+    holidayControl.addEventListener('change', () => {
+      holidayOverride = holidayControl.value === '' ? null : holidayControl.value as Holiday | 'none';
+      render();
+    });
     const focusControl = document.querySelector<HTMLSelectElement>('#focus-debug')!;
     focusControl.addEventListener('change', () => {
       if (focusControl.value === 'stop') stopFocus();
@@ -341,6 +347,8 @@ async function startBearScene(
   let fishingFrameVisible = false;
   let backdrop: SceneId | null = null;
   let dayPartTimer: number | undefined;
+  // 预览里可以强制显示某个节日；null 表示按日期。
+  let holidayOverride: Holiday | 'none' | null = null;
   // 番茄钟：endsAt 用墙钟时间，睡眠唤醒后也准。
   // 存进 localStorage，页面重载（开发热更新、WebView 重启）后计时照常继续，菜单也不会和状态脱节。
   const focusStorageKey = 'yierbubu.focus';
@@ -510,6 +518,8 @@ async function startBearScene(
 
   function render(): void {
     setFocusHeadband(focus?.phase === 'focus');
+    const holiday = currentHoliday();
+    setHolidayHat(holiday ? holidayHats[holiday] : null);
     renderScene();
     if (exitStartedAt === null && entranceStartedAt === null) {
       // 场景各分支可能留下透明度或变换，番茄钟总是按满不透明度、场景坐标绘制。
@@ -535,7 +545,10 @@ async function startBearScene(
     const now = performance.now();
     ctx.setTransform(canvas.width / scene.width, 0, 0, canvas.height / scene.height, 0, 0);
     ctx.clearRect(0, 0, scene.width, scene.height);
-    if (backdrop) drawSceneBackdrop(ctx, backdrop, new Date());
+    const date = new Date();
+    const holiday = currentHoliday();
+    if (backdrop) drawSceneBackdrop(ctx, backdrop, date, holiday ? holidayWindowDecor(holiday) : undefined);
+    if (holiday) drawHolidayRoom(ctx, holiday, date);
     if (exitStartedAt !== null) {
       const elapsed = Math.min(now - exitStartedAt, exitMs);
       headHitArea = null;
@@ -967,6 +980,11 @@ async function startBearScene(
     }
     backdrop = next;
     render();
+  }
+
+  function currentHoliday(): Holiday | null {
+    if (holidayOverride === 'none') return null;
+    return holidayOverride ?? holidayAt(new Date());
   }
 
   function focusRinging(now: number): boolean {

@@ -32,7 +32,7 @@ const timeZoneScenes: Record<string, SceneId> = {
   'America/Los_Angeles': 'sanfrancisco',
 };
 
-type DayPart = 'dawn' | 'day' | 'dusk' | 'night';
+export type DayPart = 'dawn' | 'day' | 'dusk' | 'night';
 
 interface Palette {
   skyTop: string;
@@ -100,6 +100,15 @@ const glassPath = archPath(frame.left + inset, frame.right - inset, frame.top + 
 const glass = { left: frame.left + inset, right: frame.right - inset, top: frame.top + inset, bottom: frame.bottom - inset };
 const waterline = 204;
 
+/** 窗框与玻璃的位置，供节日装饰对齐。 */
+export const windowGeometry = { frame, glass } as const;
+
+/** 节日等额外布置：glass 画在玻璃内（已裁剪），frame 画在窗框和窗台之上。 */
+export interface WindowDecor {
+  glass?: (ctx: CanvasRenderingContext2D, part: DayPart) => void;
+  frame?: (ctx: CanvasRenderingContext2D, part: DayPart) => void;
+}
+
 const stars: readonly [number, number, number][] = [
   [48, 92, 1.6], [70, 112, 1.1], [92, 86, 1.4], [120, 104, 1.2], [146, 82, 1.7], [176, 110, 1.2], [60, 140, 1], [188, 132, 1.3],
 ];
@@ -109,7 +118,7 @@ const skyline: readonly [number, number, number][] = [
   [31, 14, 40], [45, 10, 58], [58, 16, 34], [150, 12, 46], [162, 16, 70], [178, 10, 52], [188, 14, 38],
 ];
 
-export function drawSceneBackdrop(ctx: CanvasRenderingContext2D, scene: SceneId, date: Date): void {
+export function drawSceneBackdrop(ctx: CanvasRenderingContext2D, scene: SceneId, date: Date, decor?: WindowDecor): void {
   const part = dayPartAt(date);
   const palette = palettes[part];
   ctx.save();
@@ -130,6 +139,7 @@ export function drawSceneBackdrop(ctx: CanvasRenderingContext2D, scene: SceneId,
 
   drawSkyDetails(ctx, part);
   cityPainters[scene](ctx, palette);
+  decor?.glass?.(ctx, part);
   ctx.restore();
 
   // 玻璃反光
@@ -159,6 +169,7 @@ export function drawSceneBackdrop(ctx: CanvasRenderingContext2D, scene: SceneId,
   ctx.fill();
   ctx.lineWidth = 3;
   ctx.stroke();
+  decor?.frame?.(ctx, part);
   if (scene === 'singapore') drawOrchid(ctx, frame.left + 16, frame.bottom - 2);
   ctx.restore();
 }
