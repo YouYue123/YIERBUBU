@@ -36,7 +36,6 @@ fn main() {
             desktop::set_pet_preference,
             desktop::open_pet_settings,
             desktop::open_pet_menu,
-            desktop::set_focus_active,
             #[cfg(windows)]
             game_mode::restart_in_game_mode,
             #[cfg(target_os = "macos")]

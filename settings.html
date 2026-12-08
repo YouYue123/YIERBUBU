@@ -52,6 +52,19 @@
             </label>
             <p id="pet-scene-note" class="field-note">按所在城市时会请求一次定位权限；位置只在本机换算成城市，不保存坐标。</p>
           </section>
+          <section aria-labelledby="stats-title" class="stats">
+            <h2 id="stats-title">今日统计</h2>
+            <dl class="stat-tiles">
+              <div><dt>今天敲键</dt><dd id="stat-keys">0</dd></div>
+              <div><dt>7 天日均</dt><dd id="stat-average">0</dd></div>
+              <div><dt>7 天最多</dt><dd id="stat-best">0</dd></div>
+            </dl>
+            <figure class="key-chart">
+              <figcaption>最近 7 天敲键次数</figcaption>
+              <div id="key-chart" class="bars" role="list"></div>
+            </figure>
+            <p class="field-note">只统计按键次数，不记录按了哪些键，数据只存在本机。右键桌宠选「今日统计牌」可以把今天的次数挂出来。</p>
+          </section>
           <section aria-labelledby="window-title">
             <h2 id="window-title">窗口</h2>
             <label class="switch-row">始终置顶<input type="checkbox" name="alwaysOnTop"></label>

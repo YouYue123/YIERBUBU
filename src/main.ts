@@ -1,7 +1,7 @@
 import './style.css';
 import { keyAtPoint, keyForCode, keyPoint, keyPosition, type KeyPlacement } from './keyboard';
 import { mouseGripPoint, mouseHome, type MousePosition } from './mouse';
-import { drawBearScene, drawSceneChair, scene, setFocusHeadband, setHolidayHat, type Character, type HeadHitArea, type HeadRubMotion, type PawMotion } from './bearScene';
+import { drawBearScene, drawSceneChair, scene, setHolidayHat, type Character, type HeadHitArea, type HeadRubMotion, type PawMotion } from './bearScene';
 import { drawFishingFrame, fishingEntryFrame, fishingFrameMs } from './fishing';
 import { fishingChairMotion, fishingEnterMs, fishingHandoff } from './fishingChairMotion';
 import { smoothStep } from './drawUtils';
@@ -24,7 +24,8 @@ import { showKeyProjection } from './keyProjection';
 import { tauri, type PetPreferences, type PetSettings } from './desktopApi';
 import { drawSceneBackdrop, msUntilDayPartChange, sceneFromTimeZone, type SceneChoice, type SceneId } from './scene';
 import { drawHolidayRoom, holidayAt, holidayHats, holidayWindowDecor, type Holiday } from './holiday';
-import { breakMs, drawFocusTimer, focusMs, focusRingMs, onFocusSign, onFocusSignClose, type FocusPhase } from './focusTimer';
+import { flushStats, recordKey, todayStats } from './stats';
+import { drawStatsCard, onStatsCard } from './statsCard';
 
 const contactProgress = 0.75;
 const minTapProgress = 0.94;
@@ -295,16 +296,11 @@ async function startBearScene(
       }
       render();
     });
+    document.querySelector<HTMLButtonElement>('#stats-debug')!.addEventListener('click', () => setStatsSign(!statsSignVisible));
     const holidayControl = document.querySelector<HTMLSelectElement>('#holiday-debug')!;
     holidayControl.addEventListener('change', () => {
       holidayOverride = holidayControl.value === '' ? null : holidayControl.value as Holiday | 'none';
       render();
-    });
-    const focusControl = document.querySelector<HTMLSelectElement>('#focus-debug')!;
-    focusControl.addEventListener('change', () => {
-      if (focusControl.value === 'stop') stopFocus();
-      else if (focusControl.value) startFocus(Number(focusControl.value));
-      focusControl.value = '';
     });
   }
 
@@ -349,12 +345,9 @@ async function startBearScene(
   let dayPartTimer: number | undefined;
   // 预览里可以强制显示某个节日；null 表示按日期。
   let holidayOverride: Holiday | 'none' | null = null;
-  // 番茄钟：endsAt 用墙钟时间，睡眠唤醒后也准。
-  // 存进 localStorage，页面重载（开发热更新、WebView 重启）后计时照常继续，菜单也不会和状态脱节。
-  const focusStorageKey = 'yierbubu.focus';
-  let focus: { phase: FocusPhase; endsAt: number; totalMs: number } | null = loadFocus();
-  let focusRingAt: number | null = null;
-  let focusTimer: number | undefined;
+  // 今日统计挂牌：菜单开关，选择存在本机。
+  const statsSignKey = 'yierbubu.statsSign';
+  let statsSignVisible = localStorage.getItem(statsSignKey) === 'on';
 
   function setProjectionEnabled(enabled: boolean): void {
     projectionEnabled = enabled;
@@ -517,7 +510,6 @@ async function startBearScene(
   }
 
   function render(): void {
-    setFocusHeadband(focus?.phase === 'focus');
     const holiday = currentHoliday();
     setHolidayHat(holiday ? holidayHats[holiday] : null);
     renderScene();
@@ -528,15 +520,7 @@ async function startBearScene(
       ctx.globalAlpha = 1;
       ctx.globalCompositeOperation = 'source-over';
       const now = performance.now();
-      if ((focus || focusRinging(now)) && !fishingFrameVisible) {
-        const phase = focus?.phase ?? 'break';
-        drawFocusTimer(ctx, {
-          phase,
-          remainingMs: focus ? Math.max(0, focus.endsAt - Date.now()) : 0,
-          totalMs: focus?.totalMs ?? breakMs,
-          ringElapsedMs: focusRinging(now) ? now - focusRingAt! : null,
-        }, reducedMotion.matches);
-      }
+      if (statsSignVisible) drawStatsCard(ctx, todayStats().keys);
       ctx.restore();
     }
   }
@@ -696,12 +680,6 @@ async function startBearScene(
     if (activeIdle === null) {
       if (pendingIdle || idleExit) {
         scheduleMotion();
-        return;
-      }
-      // 专注时桌宠也在「上班」，不自己开始待机动作（菜单手动触发的照常）。
-      if (focus?.phase === 'focus') {
-        lastActivityAt = now;
-        scheduleIdleTick(now);
         return;
       }
       // 移动鼠标时只记录时间，等到原来的定时器到期再按最新活动时间计算下一步。
@@ -889,7 +867,7 @@ async function startBearScene(
     }
 
     const handsMoving = updateScene(seconds);
-    if (keysMoving || handsMoving || sweat || focusRinging(time) || idleExit || isIdleEntering(time) || pendingIdle || characterSwitch || entranceStartedAt !== null || (exitStartedAt !== null && performance.now() - exitStartedAt < exitMs)) {
+    if (keysMoving || handsMoving || sweat || idleExit || isIdleEntering(time) || pendingIdle || characterSwitch || entranceStartedAt !== null || (exitStartedAt !== null && performance.now() - exitStartedAt < exitMs)) {
       frameId = requestAnimationFrame(animate);
     }
     else {
@@ -982,103 +960,20 @@ async function startBearScene(
     render();
   }
 
+  function setStatsSign(visible: boolean): void {
+    statsSignVisible = visible;
+    try {
+      if (visible) localStorage.setItem(statsSignKey, 'on');
+      else localStorage.removeItem(statsSignKey);
+    } catch {
+      // 存不下只影响下次启动。
+    }
+    render();
+  }
+
   function currentHoliday(): Holiday | null {
     if (holidayOverride === 'none') return null;
     return holidayOverride ?? holidayAt(new Date());
-  }
-
-  function focusRinging(now: number): boolean {
-    return focusRingAt !== null && now - focusRingAt < focusRingMs;
-  }
-
-  function loadFocus(): { phase: FocusPhase; endsAt: number; totalMs: number } | null {
-    try {
-      const saved = JSON.parse(localStorage.getItem(focusStorageKey) ?? 'null');
-      if (saved && (saved.phase === 'focus' || saved.phase === 'break')
-        && typeof saved.endsAt === 'number' && typeof saved.totalMs === 'number' && saved.endsAt > Date.now()) {
-        return { phase: saved.phase, endsAt: saved.endsAt, totalMs: saved.totalMs };
-      }
-    } catch {
-      // 损坏的记录直接丢弃。
-    }
-    return null;
-  }
-
-  function syncFocusMenu(): void {
-    try {
-      if (focus) localStorage.setItem(focusStorageKey, JSON.stringify(focus));
-      else localStorage.removeItem(focusStorageKey);
-    } catch {
-      // 存不下也不影响本次计时。
-    }
-    void tauri?.core.invoke('set_focus_active', { active: focus !== null }).catch((error: unknown) => {
-      console.error('同步专注状态失败', error);
-    });
-  }
-
-  function ringFocus(): void {
-    focusRingAt = performance.now();
-    if (reducedMotion.matches) render();
-    else scheduleMotion();
-  }
-
-  function scheduleFocusTick(): void {
-    window.clearTimeout(focusTimer);
-    focusTimer = undefined;
-    if (!focus) return;
-    const remaining = focus.endsAt - Date.now();
-    // 挂牌逐秒倒计时：对齐到下一个整秒刷新一次，不跑逐帧动画。
-    const toNextSecond = remaining % 1000 || 1000;
-    focusTimer = window.setTimeout(focusTick, Math.max(50, Math.min(remaining, toNextSecond + 5)));
-  }
-
-  function focusTick(): void {
-    focusTimer = undefined;
-    if (!focus) return;
-    if (Date.now() < focus.endsAt) {
-      render();
-      scheduleFocusTick();
-      return;
-    }
-    if (focus.phase === 'focus') {
-      focus = { phase: 'break', endsAt: Date.now() + breakMs, totalMs: breakMs };
-      status.textContent = `${character}专注完成，休息 5 分钟`;
-      ringFocus();
-      syncFocusMenu();
-      // 休息开始先伸个懒腰，之后随机待机照常。
-      playIdle('stretch');
-    } else {
-      focus = null;
-      status.textContent = '休息结束';
-      ringFocus();
-      syncFocusMenu();
-    }
-    render();
-    scheduleFocusTick();
-  }
-
-  function startFocus(durationMs = focusMs): void {
-    if (exitStartedAt !== null) return;
-    focus = { phase: 'focus', endsAt: Date.now() + durationMs, totalMs: durationMs };
-    focusRingAt = null;
-    // 专注期间不演随机待机；手动选的待机照常演完。
-    if (activeIdle && !activeIdle.manual) wakeFromIdle();
-    else if (pendingIdle && !pendingIdle.manual) pendingIdle = null;
-    status.textContent = `${character}开始专注 ${Math.round(durationMs / 60_000)} 分钟`;
-    syncFocusMenu();
-    render();
-    scheduleFocusTick();
-  }
-
-  function stopFocus(): void {
-    if (!focus) return;
-    focus = null;
-    focusRingAt = null;
-    window.clearTimeout(focusTimer);
-    focusTimer = undefined;
-    status.textContent = '已结束专注';
-    syncFocusMenu();
-    render();
   }
 
   function preserveBrowserShortcut(event: KeyboardEvent): boolean {
@@ -1093,7 +988,10 @@ async function startBearScene(
     const key = keyForCode(event.code);
     if (!key) return;
     if (!preserveBrowserShortcut(event)) event.preventDefault();
-    if (!event.repeat) hold(`key:${event.code}`, key, true);
+    if (!event.repeat) {
+      recordKey();
+      hold(`key:${event.code}`, key, true);
+    }
   });
 
   window.addEventListener('keyup', (event) => {
@@ -1275,15 +1173,9 @@ async function startBearScene(
     }
     if (isManualIdle()) recordActivity(true);
     const point = scenePoint(event);
-    if (focus && onFocusSignClose(point.x, point.y)) {
-      stopFocus();
-      canvas.title = '';
-      return;
-    }
-    if (focus && onFocusSign(point.x, point.y)) {
-      const minutes = Math.ceil(Math.max(0, focus.endsAt - Date.now()) / 60_000);
-      status.textContent = focus.phase === 'focus' ? `专注还剩 ${minutes} 分钟` : `休息还剩 ${minutes} 分钟`;
-      canvas.title = status.textContent;
+    if (statsSignVisible && onStatsCard(point.x, point.y)) {
+      // 点挂牌收起；想再看从菜单「今日统计牌」打开。
+      setStatsSign(false);
       return;
     }
     const key = fishingFrameVisible || characterSwitch || entranceStartedAt !== null
@@ -1405,7 +1297,10 @@ async function startBearScene(
           release(source);
         } else if (payload.kind === 'backgroundKey' || !document.hasFocus()) {
           const key = keyForCode(payload.code);
-          if (key) hold(source, key, true);
+          if (key) {
+            if (!inputs.has(source)) recordKey();
+            hold(source, key, true);
+          }
         }
       }
     });
@@ -1414,11 +1309,7 @@ async function startBearScene(
       detectedScene = payload;
       updateBackdrop();
     });
-    void petWindow.listen<'start' | 'stop' | 'toggle'>('pet-focus', ({ payload }) => {
-      // 菜单只发「切换」，以桌宠自己的计时状态为准。
-      if (payload === 'toggle' ? !focus : payload === 'start') startFocus();
-      else stopFocus();
-    });
+    void petWindow.listen('pet-stats', () => setStatsSign(!statsSignVisible));
     void petWindow.listen('pet-exit', () => {
       if (exitStartedAt !== null) return;
       endEntrance();
@@ -1448,13 +1339,13 @@ async function startBearScene(
   });
   new ResizeObserver(resizeCanvas).observe(canvas);
   window.addEventListener('resize', resizeCanvas);
+  window.addEventListener('pagehide', flushStats);
   redrawWhenExitLoads(render);
   updateSceneLabel();
   resizeCanvas();
   updateBackdrop();
-  // 启动时把专注状态（可能是重载前留下的）同步给原生菜单。
-  syncFocusMenu();
-  scheduleFocusTick();
+  // 番茄钟已移除，清掉旧版本留下的计时记录。
+  localStorage.removeItem('yierbubu.focus');
   if (entranceStartedAt !== null) scheduleMotion();
   updateIdleScene();
 }

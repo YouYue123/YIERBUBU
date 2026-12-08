@@ -1,5 +1,6 @@
 import './settings.css';
 import type { SceneChoice } from './scene';
+import { recentDays, statsStorageKey } from './stats';
 import { tauri, type MacosInputStatus, type PetPreferences, type PetSettings, type PreferenceChange } from './desktopApi';
 
 const form = document.querySelector<HTMLFormElement>('#settings')!;
@@ -207,3 +208,60 @@ form.addEventListener('change', (event) => {
 });
 
 void loadSettings();
+
+// 今日统计：读取桌宠写入的本机统计，设置窗口打开期间定时刷新。
+const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+const keyChart = document.querySelector<HTMLDivElement>('#key-chart')!;
+
+function renderStats(): void {
+  const days = recentDays(7);
+  const today = days[days.length - 1].stats;
+  document.querySelector('#stat-keys')!.textContent = today.keys.toLocaleString('en-US');
+  const total = days.reduce((sum, { stats }) => sum + stats.keys, 0);
+  document.querySelector('#stat-average')!.textContent = Math.round(total / days.length).toLocaleString('en-US');
+
+  const max = Math.max(1, ...days.map(({ stats }) => stats.keys));
+  document.querySelector('#stat-best')!.textContent = Math.max(...days.map(({ stats }) => stats.keys)).toLocaleString('en-US');
+  const maxIndex = days.findIndex(({ stats }) => stats.keys === max);
+  keyChart.replaceChildren(...days.map(({ date, stats }, index) => {
+    const isToday = index === days.length - 1;
+    const label = `${date.getMonth() + 1}月${date.getDate()}日：敲键 ${stats.keys.toLocaleString('en-US')} 下`;
+    const bar = document.createElement('div');
+    bar.className = isToday ? 'bar today' : 'bar';
+    bar.setAttribute('role', 'listitem');
+    bar.setAttribute('aria-label', label);
+    bar.title = label;
+    const value = document.createElement('span');
+    value.className = 'bar-value';
+    // 只标今天和最高的一天，其余悬停看。
+    if (stats.keys > 0 && (isToday || index === maxIndex)) value.textContent = stats.keys.toLocaleString('en-US');
+    const fill = document.createElement('span');
+    fill.className = 'bar-fill';
+    fill.style.height = `${(stats.keys / max) * 82}%`;
+    bar.append(value, fill);
+    return bar;
+  }));
+  let dayRow = keyChart.nextElementSibling;
+  if (!dayRow?.classList.contains('bar-days')) {
+    dayRow = document.createElement('div');
+    dayRow.className = 'bar-days';
+    dayRow.setAttribute('aria-hidden', 'true');
+    keyChart.after(dayRow);
+  }
+  dayRow.replaceChildren(...days.map(({ date }, index) => {
+    const cell = document.createElement('span');
+    cell.textContent = index === days.length - 1 ? '今天' : weekdays[date.getDay()];
+    return cell;
+  }));
+}
+
+renderStats();
+window.addEventListener('storage', (event) => {
+  if (event.key === statsStorageKey) renderStats();
+});
+window.setInterval(() => {
+  if (!document.hidden) renderStats();
+}, 5_000);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) renderStats();
+});

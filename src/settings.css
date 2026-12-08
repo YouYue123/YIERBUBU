@@ -234,3 +234,98 @@ h2 {
   margin: 12px 0 0;
   color: #9c322e;
 }
+
+.stats {
+  padding-bottom: 10px;
+}
+
+.stat-tiles {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin: 10px 0 4px;
+}
+
+.stat-tiles div {
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #f8eee9;
+}
+
+.stat-tiles dt {
+  color: #8a5a4b;
+  font-size: 12px;
+}
+
+.stat-tiles dd {
+  margin: 2px 0 0;
+  color: #432c25;
+  font-size: 22px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.key-chart {
+  margin: 12px 0 0;
+}
+
+.key-chart figcaption {
+  margin-bottom: 6px;
+  color: #8a5a4b;
+  font-size: 12px;
+}
+
+.bars {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+  align-items: end;
+  height: 120px;
+  border-bottom: 1px solid #e3d4cd;
+}
+
+.bar {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  height: 100%;
+  cursor: default;
+}
+
+.bar-value {
+  min-height: 16px;
+  color: #432c25;
+  font-size: 11px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.bar-fill {
+  width: min(100%, 26px);
+  min-height: 2px;
+  border-radius: 4px 4px 0 0;
+  background: #d4876f;
+}
+
+.bar.today .bar-fill {
+  background: #a9523c;
+}
+
+.bar:hover .bar-fill {
+  filter: brightness(0.92);
+}
+
+.bar-days {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+  margin-top: 4px;
+  color: #8a5a4b;
+  font-size: 11px;
+  text-align: center;
+}
+
+.stats .field-note {
+  margin-top: 10px;
+}

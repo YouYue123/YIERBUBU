@@ -213,8 +213,6 @@ pub struct Desktop {
     click_through: AtomicBool,
     #[cfg(any(windows, target_os = "macos"))]
     settings_focused: AtomicBool,
-    #[cfg(any(windows, target_os = "macos"))]
-    focus_active: AtomicBool,
 }
 
 impl Desktop {
@@ -245,7 +243,6 @@ pub struct PetSettings {
     preferences: Preferences,
     detected_scene: Option<String>,
     location_known: bool,
-    focus_menu: bool,
     input_enabled: bool,
     autostart: bool,
     #[cfg(windows)]
@@ -273,7 +270,6 @@ pub fn get_pet_settings(app: AppHandle, desktop: State<'_, Desktop>) -> PetSetti
         preferences: desktop.file.lock().unwrap().saved.preferences,
         detected_scene,
         location_known,
-        focus_menu: cfg!(any(windows, target_os = "macos")),
         input_enabled: desktop.input_enabled(),
         autostart: app.autolaunch().is_enabled().unwrap_or(false),
         #[cfg(windows)]
@@ -522,8 +518,6 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         click_through: AtomicBool::new(false),
         #[cfg(any(windows, target_os = "macos"))]
         settings_focused: AtomicBool::new(false),
-        #[cfg(any(windows, target_os = "macos"))]
-        focus_active: AtomicBool::new(false),
     });
 
     let size = app.state::<Desktop>().size(initial.scale);
@@ -881,12 +875,11 @@ fn build_pet_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         }
     }
     let scene_menu = scene_menu.build()?;
-    let focusing = desktop.focus_active.load(Ordering::Relaxed);
     MenuBuilder::new(app)
         .text("settings", "设置…")
         .separator()
         .item(&idle_menu)
-        .text("focus", if focusing { "结束专注" } else { "专注 25 分钟" })
+        .text("stats", "今日统计牌")
         .separator()
         .item(&scene_menu)
         .separator()
@@ -916,7 +909,7 @@ fn menu_action(app: &AppHandle, id: &str) -> Option<MenuAction> {
         }
         "click-through" => MenuAction::EnablePassThrough,
         "reset-position" => MenuAction::Reset,
-        "focus" => MenuAction::Focus(!desktop.focus_active.load(Ordering::Relaxed)),
+        "stats" => MenuAction::Stats,
         "quit" => MenuAction::Quit,
         _ if id.starts_with(SCENE_ITEM_PREFIX) => {
             let name = &id[SCENE_ITEM_PREFIX.len()..];
@@ -964,8 +957,8 @@ pub enum MenuAction {
     DisablePassThrough,
     Reset,
     Scene(SceneChoice),
-    /// true 开始一轮专注，false 结束。
-    Focus(bool),
+    /// 显示或收起桌宠右上方的今日统计挂牌。
+    Stats,
     Quit,
     PlayIdle(IdleKind),
 }
@@ -1028,12 +1021,11 @@ pub fn run_menu_action(app: &AppHandle, action: MenuAction) -> Result<(), String
                 // 无论成功与否都重建菜单，让勾选回到实际的选择。
                 refresh_tray_menu(app)?;
             }
-            MenuAction::Focus(start) => {
-                if start && !desktop.visible.load(Ordering::Relaxed) {
+            MenuAction::Stats => {
+                if !desktop.visible.load(Ordering::Relaxed) {
                     set_visible(&window, &desktop, true)?;
                 }
-                // 只发「切换」：菜单标签可能落后于前端的真实状态，由前端决定开始还是结束。
-                window.emit("pet-focus", "toggle")?;
+                window.emit("pet-stats", ())?;
             }
             MenuAction::PlayIdle(kind) => {
                 // Only show a hidden pet: showing a visible one would steal focus on macOS.
@@ -1047,25 +1039,6 @@ pub fn run_menu_action(app: &AppHandle, action: MenuAction) -> Result<(), String
         Ok(())
     };
     apply().map_err(|e| e.to_string())
-}
-
-/// 桌宠前端在专注开始 / 结束时同步状态，让菜单显示「专注」或「结束专注」。
-#[tauri::command]
-pub fn set_focus_active(window: WebviewWindow, active: bool) -> Result<(), String> {
-    if window.label() != "main" {
-        return Err("只有桌宠窗口可以更新专注状态".into());
-    }
-    #[cfg(any(windows, target_os = "macos"))]
-    {
-        let app = window.app_handle();
-        let desktop = app.state::<Desktop>();
-        if desktop.focus_active.swap(active, Ordering::Relaxed) != active {
-            refresh_tray_menu(app).map_err(|e| e.to_string())?;
-        }
-    }
-    #[cfg(not(any(windows, target_os = "macos")))]
-    let _ = active;
-    Ok(())
 }
 
 /// Shows the native pet menu at the cursor. Its clicks arrive through the global menu handler.
