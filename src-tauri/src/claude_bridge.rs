@@ -323,6 +323,8 @@ fn apply(app: &AppHandle, event: HookEvent) {
     if !inner.config.enabled || event.session_id.is_empty() {
         return;
     }
+    #[cfg(debug_assertions)]
+    debug_log(&inner.config_path, &event);
     let now = Instant::now();
     let cwd_name = event.cwd.as_deref().and_then(|cwd| {
         Path::new(cwd)
@@ -355,8 +357,14 @@ fn apply(app: &AppHandle, event: HookEvent) {
         "Notification" if needs_attention(&event) => set(&mut inner, ClaudeState::Attention),
         "Stop" | "StopFailure" => {
             let ok = event.hook_event_name == "Stop";
+            // 只有这个会话从上次完成后真的忙过，才算一次新的「完成」；
+            // 重复的 Stop（如后台通知唤醒后立刻结束）不再弹提醒。
+            let was_active = inner
+                .sessions
+                .get(&event.session_id)
+                .is_some_and(|s| s.state != ClaudeState::Idle);
             set(&mut inner, ClaudeState::Idle);
-            done = Some(ClaudeDone {
+            done = was_active.then(|| ClaudeDone {
                 ok,
                 cwd_name: inner
                     .sessions
@@ -378,10 +386,39 @@ fn apply(app: &AppHandle, event: HookEvent) {
     let changed = publish(app, &mut inner);
     drop(inner);
     if let Some(done) = done {
+        #[cfg(debug_assertions)]
+        if let Some(bridge) = app.try_state::<ClaudeBridge>() {
+            let path = bridge.0.lock().unwrap().config_path.with_file_name("claude-bridge-debug.log");
+            if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(path) {
+                let _ = writeln!(file, "  -> done ok={}", done.ok);
+            }
+        }
         let _ = app.emit_to("main", "claude-done", done);
     }
     if changed {
         refresh_menu(app);
+    }
+}
+
+/// 开发版专用：记录事件名、会话 id 前 8 位和时间，排查重复提醒用（不含任何提示词内容）。
+#[cfg(debug_assertions)]
+fn debug_log(config_path: &Path, event: &HookEvent) {
+    let line = format!(
+        "{:.3} {} {}{}\n",
+        SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0.0, |time| time.as_secs_f64()),
+        event.hook_event_name,
+        event.session_id.chars().take(8).collect::<String>(),
+        event
+            .notification_type
+            .as_deref()
+            .map(|kind| format!(" {kind}"))
+            .unwrap_or_default(),
+    );
+    let path = config_path.with_file_name("claude-bridge-debug.log");
+    if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = file.write_all(line.as_bytes());
     }
 }
 
