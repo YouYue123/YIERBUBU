@@ -846,6 +846,10 @@ const SCENE_ITEM_PREFIX: &str = "scene:";
 fn build_pet_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let desktop = app.state::<Desktop>();
     let character = desktop.file.lock().unwrap().saved.preferences.character;
+    let visit_label = match character {
+        Character::一二 => "叫布布来串门",
+        Character::布布 => "叫一二来串门",
+    };
     let item_id = |kind: IdleKind| format!("{IDLE_ITEM_PREFIX}{}", kind.name());
     let mut idle_menu = SubmenuBuilder::new(app, "待机动作");
     for kind in IdleKind::SHORT.into_iter().filter(|kind| kind.available_for(character)) {
@@ -880,6 +884,7 @@ fn build_pet_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         .separator()
         .item(&idle_menu)
         .text("stats", "今日统计牌")
+        .text("visit", visit_label)
         .separator()
         .item(&scene_menu)
         .separator()
@@ -910,6 +915,7 @@ fn menu_action(app: &AppHandle, id: &str) -> Option<MenuAction> {
         "click-through" => MenuAction::EnablePassThrough,
         "reset-position" => MenuAction::Reset,
         "stats" => MenuAction::Stats,
+        "visit" => MenuAction::Visit,
         "quit" => MenuAction::Quit,
         _ if id.starts_with(SCENE_ITEM_PREFIX) => {
             let name = &id[SCENE_ITEM_PREFIX.len()..];
@@ -959,6 +965,7 @@ pub enum MenuAction {
     Scene(SceneChoice),
     /// 显示或收起桌宠右上方的今日统计挂牌。
     Stats,
+    Visit,
     Quit,
     PlayIdle(IdleKind),
 }
@@ -1026,6 +1033,12 @@ pub fn run_menu_action(app: &AppHandle, action: MenuAction) -> Result<(), String
                     set_visible(&window, &desktop, true)?;
                 }
                 window.emit("pet-stats", ())?;
+            }
+            MenuAction::Visit => {
+                if !desktop.visible.load(Ordering::Relaxed) {
+                    set_visible(&window, &desktop, true)?;
+                }
+                window.emit("pet-visit", ())?;
             }
             MenuAction::PlayIdle(kind) => {
                 // Only show a hidden pet: showing a visible one would steal focus on macOS.

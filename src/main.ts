@@ -26,8 +26,12 @@ import { drawSceneBackdrop, msUntilDayPartChange, sceneFromTimeZone, type SceneC
 import { drawHolidayRoom, holidayAt, holidayHats, holidayWindowDecor, type Holiday } from './holiday';
 import { flushStats, recordKey, todayStats } from './stats';
 import { drawStatsCard, onStatsCard } from './statsCard';
+import { cutVisit, drawVisit, otherCharacter, visitDuration, visitLabel, type Visit } from './visit';
 
 const contactProgress = 0.75;
+// 串门在随机小动作里的占比，以及设置里的开关（存本机，设置窗口和桌宠窗口共用）。
+const visitShare = 0.15;
+const visitsKey = 'yierbubu.visits';
 const minTapProgress = 0.94;
 const changeKeySeconds = 0.06;
 const mouseIdleDelayMs = 350;
@@ -297,6 +301,7 @@ async function startBearScene(
       render();
     });
     document.querySelector<HTMLButtonElement>('#stats-debug')!.addEventListener('click', () => setStatsSign(!statsSignVisible));
+    document.querySelector<HTMLButtonElement>('#visit-debug')!.addEventListener('click', () => requestVisit());
     const holidayControl = document.querySelector<HTMLSelectElement>('#holiday-debug')!;
     holidayControl.addEventListener('change', () => {
       holidayOverride = holidayControl.value === '' ? null : holidayControl.value as Holiday | 'none';
@@ -348,6 +353,8 @@ async function startBearScene(
   // 今日统计挂牌：菜单开关，选择存在本机。
   const statsSignKey = 'yierbubu.statsSign';
   let statsSignVisible = localStorage.getItem(statsSignKey) === 'on';
+  // 另一位角色来串门表演；期间画面上只有一个角色。
+  let visit: Visit | null = null;
 
   function setProjectionEnabled(enabled: boolean): void {
     projectionEnabled = enabled;
@@ -453,7 +460,7 @@ async function startBearScene(
     window.clearTimeout(idleTimer);
     idleTimer = undefined;
     idleTimerAt = Infinity;
-    if (document.hidden || entranceStartedAt !== null || exitStartedAt !== null) return;
+    if (document.hidden || entranceStartedAt !== null || exitStartedAt !== null || visit) return;
 
     if (!activeIdle) {
       if (pendingIdle || idleExit) return;
@@ -550,6 +557,16 @@ async function startBearScene(
       }
       endEntrance(now);
     }
+    if (visit) {
+      const elapsed = now - visit.startedAt;
+      headHitArea = null;
+      fishingFrameVisible = false;
+      if (elapsed < visitDuration(visit)) {
+        drawVisit(ctx, visit, elapsed, workstation);
+        return;
+      }
+      endVisit(now);
+    }
     updateCharacterSwitch(now);
     const sweatMotion = sweat && {
       elapsedMs: reducedMotion.matches ? 750 : now - sweat.startedAt,
@@ -629,6 +646,7 @@ async function startBearScene(
     const label = exitStartedAt !== null ? `${character}正在蹬桌下班`
       : entranceStartedAt !== null ? `${character}正在从键盘后粗现`
       : characterSwitch ? `${character}正在交接给${characterSwitch.to}`
+      : visit ? visitLabel(visit)
       : cheekPinchGesture ? `${character}正在被捏脸`
       : activeIdle === null ? `${character}坐在键盘和鼠标前` : `${character}${idleDescriptions[activeIdle.kind]}`;
     canvas.setAttribute('aria-label', label);
@@ -674,7 +692,7 @@ async function startBearScene(
     window.clearTimeout(idleTimer);
     idleTimer = undefined;
     idleTimerAt = Infinity;
-    if (document.hidden || entranceStartedAt !== null || exitStartedAt !== null) return;
+    if (document.hidden || entranceStartedAt !== null || exitStartedAt !== null || visit) return;
 
     const now = performance.now();
     if (activeIdle === null) {
@@ -689,6 +707,10 @@ async function startBearScene(
         shortIdleAttemptedForAt = lastActivityAt;
         shortIdleDelayMs = randomShortIdleDelay();
         if (Math.random() < shortIdleTriggerChance) {
+          if (visitsEnabled() && Math.random() < visitShare) {
+            startVisit(now);
+            return;
+          }
           startIdle(pickShortIdle(character), now);
         } else {
           scheduleIdleTick(now);
@@ -710,6 +732,10 @@ async function startBearScene(
   // deliberate：按下按键或左键点按桌宠。手动触发的待机只会被这类操作打断。
   function recordActivity(deliberate = false): void {
     if (!inputEnabled) return;
+    if (deliberate && visit) {
+      cutVisit(visit, performance.now() - visit.startedAt);
+      scheduleMotion();
+    }
     if (!deliberate && isManualIdle()) {
       lastActivityAt = performance.now();
       return;
@@ -717,8 +743,48 @@ async function startBearScene(
     wakeFromIdle();
   }
 
+  function visitsEnabled(): boolean {
+    return localStorage.getItem(visitsKey) !== 'off' && !reducedMotion.matches;
+  }
+
+  function startVisit(now: number): void {
+    const guest = otherCharacter(character);
+    visit = { host: character, guest, trick: Math.random() < 0.5 ? 'signature' : 'juggle', startedAt: now };
+    projectionLayer.replaceChildren();
+    updateSceneLabel();
+    status.textContent = visitLabel(visit);
+    scheduleMotion();
+  }
+
+  function endVisit(now: number): void {
+    if (!visit) return;
+    const text = visitLabel(visit);
+    visit = null;
+    lastShortIdleEndedAt = now;
+    if (status.textContent === text) status.textContent = '';
+    updateSceneLabel();
+    scheduleIdleTick(now);
+  }
+
+  // 菜单「叫…来串门」：手头的待机先收尾，再开始串门。
+  function requestVisit(): void {
+    if (visit || exitStartedAt !== null || characterSwitch || selectedCharacter !== character || reducedMotion.matches) return;
+    const now = performance.now();
+    endEntrance(now);
+    stopHeadRub();
+    stopCheekPinch(true);
+    finishKeyTap(false);
+    resetPointer();
+    canvas.classList.remove('head-rub-hover');
+    pendingIdle = null;
+    activeIdle = null;
+    idleExit = null;
+    lastActivityAt = now;
+    startVisit(now);
+  }
+
   function playIdle(kind: IdleKind): void {
-    if (exitStartedAt !== null || characterSwitch || !isIdleAvailable(kind, character)) return;
+    if (exitStartedAt !== null || characterSwitch || visit || !isIdleAvailable(kind, character)) return;
     const now = performance.now();
     endEntrance(now);
     stopHeadRub();
@@ -757,6 +823,7 @@ async function startBearScene(
   function selectCharacter(next: Character): void {
     if (selectedCharacter === next) return;
     endEntrance();
+    if (visit) cutVisit(visit, performance.now() - visit.startedAt);
     wakeFromIdle();
     if (stopHeadRub()) scheduleMotion();
     if (stopCheekPinch(true)) scheduleMotion();
@@ -867,7 +934,7 @@ async function startBearScene(
     }
 
     const handsMoving = updateScene(seconds);
-    if (keysMoving || handsMoving || sweat || idleExit || isIdleEntering(time) || pendingIdle || characterSwitch || entranceStartedAt !== null || (exitStartedAt !== null && performance.now() - exitStartedAt < exitMs)) {
+    if (keysMoving || handsMoving || sweat || idleExit || isIdleEntering(time) || pendingIdle || characterSwitch || visit || entranceStartedAt !== null || (exitStartedAt !== null && performance.now() - exitStartedAt < exitMs)) {
       frameId = requestAnimationFrame(animate);
     }
     else {
@@ -887,7 +954,7 @@ async function startBearScene(
       if (motion.progress === 0) motions.delete(key);
     }
     updateScene(changeKeySeconds, true);
-    if (!reducedMotion.matches && (sweat || idleExit || pendingIdle || isIdleEntering(performance.now()) || characterSwitch || entranceStartedAt !== null || exitStartedAt !== null)) scheduleMotion();
+    if (!reducedMotion.matches && (sweat || idleExit || pendingIdle || isIdleEntering(performance.now()) || characterSwitch || visit || entranceStartedAt !== null || exitStartedAt !== null)) scheduleMotion();
   }
 
   function scheduleMotion(): void {
@@ -1310,6 +1377,7 @@ async function startBearScene(
       updateBackdrop();
     });
     void petWindow.listen('pet-stats', () => setStatsSign(!statsSignVisible));
+    void petWindow.listen('pet-visit', () => requestVisit());
     void petWindow.listen('pet-exit', () => {
       if (exitStartedAt !== null) return;
       endEntrance();
@@ -1317,6 +1385,7 @@ async function startBearScene(
       stopCheekPinch(true);
       resetInput();
       projectionLayer.replaceChildren();
+      visit = null;
       exitStartedAt = performance.now();
       updateSceneLabel();
       scheduleMotion();
