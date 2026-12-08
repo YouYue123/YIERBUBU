@@ -1,7 +1,7 @@
 import './style.css';
 import { keyAtPoint, keyForCode, keyPoint, keyPosition, type KeyPlacement } from './keyboard';
 import { mouseGripPoint, mouseHome, type MousePosition } from './mouse';
-import { drawBearScene, drawSceneChair, scene, type Character, type HeadHitArea, type HeadRubMotion, type PawMotion } from './bearScene';
+import { drawBearScene, drawSceneChair, scene, setFocusHeadband, type Character, type HeadHitArea, type HeadRubMotion, type PawMotion } from './bearScene';
 import { drawFishingFrame, fishingEntryFrame, fishingFrameMs } from './fishing';
 import { fishingChairMotion, fishingEnterMs, fishingHandoff } from './fishingChairMotion';
 import { smoothStep } from './drawUtils';
@@ -23,7 +23,7 @@ import { drawCheekPinchFrame, type CheekPinchMotion } from './cheekPinch';
 import { showKeyProjection } from './keyProjection';
 import { tauri, type PetPreferences, type PetSettings } from './desktopApi';
 import { drawSceneBackdrop, msUntilDayPartChange, sceneFromTimeZone, type SceneChoice, type SceneId } from './scene';
-import { breakMs, drawFocusTimer, focusMs, focusRingMs, onTomato, type FocusPhase } from './focusTimer';
+import { breakMs, drawFocusTimer, focusMs, focusRingMs, onFocusSign, type FocusPhase } from './focusTimer';
 
 const contactProgress = 0.75;
 const minTapProgress = 0.94;
@@ -507,6 +507,7 @@ async function startBearScene(
   }
 
   function render(): void {
+    setFocusHeadband(focus?.phase === 'focus');
     renderScene();
     if (exitStartedAt === null && entranceStartedAt === null) {
       // 场景各分支可能留下透明度或变换，番茄钟总是按满不透明度、场景坐标绘制。
@@ -987,8 +988,9 @@ async function startBearScene(
     focusTimer = undefined;
     if (!focus) return;
     const remaining = focus.endsAt - Date.now();
-    // 分钟数和扇形每 10 秒刷新一次就够了，不跑逐帧动画。
-    focusTimer = window.setTimeout(focusTick, Math.max(50, Math.min(remaining, 10_000)));
+    // 挂牌逐秒倒计时：对齐到下一个整秒刷新一次，不跑逐帧动画。
+    const toNextSecond = remaining % 1000 || 1000;
+    focusTimer = window.setTimeout(focusTick, Math.max(50, Math.min(remaining, toNextSecond + 5)));
   }
 
   function focusTick(): void {
@@ -1233,7 +1235,7 @@ async function startBearScene(
     }
     if (isManualIdle()) recordActivity(true);
     const point = scenePoint(event);
-    if (focus && onTomato(point.x, point.y)) {
+    if (focus && onFocusSign(point.x, point.y)) {
       const minutes = Math.ceil(Math.max(0, focus.endsAt - Date.now()) / 60_000);
       status.textContent = focus.phase === 'focus' ? `专注还剩 ${minutes} 分钟` : `休息还剩 ${minutes} 分钟`;
       canvas.title = status.textContent;

@@ -270,6 +270,74 @@ interface HeadRenderResult {
   paths: HeadPaths;
 }
 
+// 专注时角色额头系一条红色头带。由 main 在专注开始/结束时设置，所有用到矢量头部的画面共用。
+let focusHeadband = false;
+export function setFocusHeadband(on: boolean): void {
+  focusHeadband = on;
+}
+
+const headbandRed = '#f26b5b';
+const headband = new Path2D('M 20 62 Q 120 44 220 62 L 220 78 Q 120 60 20 78 Z');
+
+function drawHeadband(ctx: CanvasRenderingContext2D, outline: Path2D, edge: Path2D): void {
+  ctx.save();
+  // 打结处的两条飘带画在头外侧，先画，让头带盖住根部。
+  ctx.fillStyle = headbandRed;
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.moveTo(190, 62);
+  ctx.quadraticCurveTo(210, 60, 222, 74);
+  ctx.lineTo(214, 80);
+  ctx.quadraticCurveTo(206, 72, 190, 74);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(190, 66);
+  ctx.quadraticCurveTo(208, 76, 212, 94);
+  ctx.lineTo(203, 95);
+  ctx.quadraticCurveTo(200, 82, 188, 76);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.save();
+  ctx.clip(outline);
+  ctx.fillStyle = headbandRed;
+  ctx.fill(headband);
+  ctx.lineWidth = 2.6;
+  ctx.stroke(headband);
+  // 额头中间的小牌子
+  ctx.fillStyle = '#fffefd';
+  ctx.beginPath();
+  ctx.roundRect(98, 52.5, 30, 15, 5);
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.fillStyle = headbandRed;
+  ctx.font = '900 10px "PingFang SC", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('专注', 113, 60.5);
+  ctx.restore();
+
+  // 头带盖住了轮廓线内半边，在头带高度补描一次轮廓。
+  ctx.beginPath();
+  ctx.rect(0, 40, 240, 50);
+  ctx.clip();
+  ctx.lineWidth = outlineWidth;
+  ctx.stroke(edge);
+  // 结
+  ctx.fillStyle = headbandRed;
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.ellipse(191, 68, 6, 7, 0.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
 function drawHead(
   ctx: CanvasRenderingContext2D, left: PawPose, right: PawPose | null,
   bothExtended: number, neckLift: number, character: Character, facing: Facing, rub: HeadRubMotion,
@@ -393,6 +461,7 @@ function drawHead(
 
   ctx.fillStyle = ink;
   if (!isBubu && !centered) oval(ctx, rightEarX, rightEarY, 16.6, 16.1, 0.35);
+  if (focusHeadband) drawHeadband(ctx, outline, isBubu ? paths.cheeks : outline);
   if (rub.amount < 1) {
     ctx.save();
     ctx.globalAlpha *= 1 - rub.amount;
