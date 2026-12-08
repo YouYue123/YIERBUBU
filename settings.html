@@ -35,6 +35,22 @@
               <input type="range" id="pet-opacity" name="opacity" min="10" max="100" step="1" value="100" aria-valuetext="100%">
               <div class="range-limits" aria-hidden="true"><span>10%</span><span>100%</span></div>
             </div>
+            <label class="switch-row">
+              窗外风景
+              <select id="pet-scene" aria-describedby="pet-scene-note">
+                <option value="auto">按所在城市</option>
+                <option value="singapore">新加坡</option>
+                <option value="shanghai">上海</option>
+                <option value="beijing">北京</option>
+                <option value="hongkong">香港</option>
+                <option value="tokyo">东京</option>
+                <option value="sydney">悉尼</option>
+                <option value="paris">巴黎</option>
+                <option value="sanfrancisco">旧金山</option>
+                <option value="off">关闭</option>
+              </select>
+            </label>
+            <p id="pet-scene-note" class="field-note">按所在城市时会请求一次定位权限；位置只在本机换算成城市，不保存坐标。</p>
           </section>
           <section aria-labelledby="window-title">
             <h2 id="window-title">窗口</h2>
@@ -70,28 +86,9 @@
               <p id="macos-input-status" role="status"></p>
             </div>
           </section>
-          <section id="claude" aria-labelledby="claude-title">
-            <h2 id="claude-title">Claude 联动</h2>
-            <label class="switch-row">连接 Claude<input type="checkbox" id="claude-enabled"></label>
-            <div class="switch-row">
-              <span id="claude-hooks-label">Claude Code 钩子</span>
-              <button type="button" id="claude-hooks-action" aria-describedby="claude-hooks-status"></button>
-            </div>
-            <p id="claude-hooks-status" role="status"></p>
-          </section>
         </fieldset>
         <p role="status" id="settings-status" hidden></p>
       </form>
-      <dialog id="claude-hooks-dialog" aria-labelledby="claude-hooks-title" aria-describedby="claude-hooks-description">
-        <form method="dialog">
-          <h2 id="claude-hooks-title"></h2>
-          <p id="claude-hooks-description"></p>
-          <div class="dialog-actions">
-            <button value="cancel" autofocus>取消</button>
-            <button value="confirm" id="claude-hooks-confirm"></button>
-          </div>
-        </form>
-      </dialog>
       <dialog id="game-mode-dialog" aria-labelledby="game-mode-title" aria-describedby="game-mode-description">
         <form method="dialog">
           <h2 id="game-mode-title">是否重启 YIERBUBU 进入游戏模式？</h2>

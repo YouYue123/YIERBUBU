@@ -2,8 +2,8 @@
 
 use tauri::Manager;
 
-mod claude_bridge;
 mod desktop;
+mod location;
 #[cfg(target_os = "macos")]
 mod dock_menu;
 #[cfg(windows)]
@@ -36,10 +36,7 @@ fn main() {
             desktop::set_pet_preference,
             desktop::open_pet_settings,
             desktop::open_pet_menu,
-            claude_bridge::get_claude_status,
-            claude_bridge::get_claude_bridge,
-            claude_bridge::set_claude_enabled,
-            claude_bridge::set_claude_hooks,
+            desktop::set_focus_active,
             #[cfg(windows)]
             game_mode::restart_in_game_mode,
             #[cfg(target_os = "macos")]

@@ -11,7 +11,7 @@ use tauri::{
 };
 #[cfg(any(windows, target_os = "macos"))]
 use tauri::{
-    menu::{CheckMenuItemBuilder, Menu, MenuBuilder, MenuItemBuilder, SubmenuBuilder},
+    menu::{CheckMenuItemBuilder, Menu, MenuBuilder, SubmenuBuilder},
     tray::TrayIcon,
 };
 use tauri_plugin_autostart::ManagerExt;
@@ -31,6 +31,70 @@ pub enum Character {
     布布,
 }
 
+/// 窗外城市场景。Auto 按定位（失败时前端按时区）选择；id 与前端 `SceneChoice` 一致。
+#[derive(Clone, Copy, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SceneChoice {
+    #[default]
+    Auto,
+    Singapore,
+    Shanghai,
+    Beijing,
+    HongKong,
+    Tokyo,
+    Sydney,
+    Paris,
+    SanFrancisco,
+    Off,
+}
+
+impl SceneChoice {
+    const ALL: [Self; 10] = [
+        Self::Auto,
+        Self::Singapore,
+        Self::Shanghai,
+        Self::Beijing,
+        Self::HongKong,
+        Self::Tokyo,
+        Self::Sydney,
+        Self::Paris,
+        Self::SanFrancisco,
+        Self::Off,
+    ];
+
+    /// 菜单项 id 后缀，与 serde 名称一致。
+    fn id(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Singapore => "singapore",
+            Self::Shanghai => "shanghai",
+            Self::Beijing => "beijing",
+            Self::HongKong => "hongkong",
+            Self::Tokyo => "tokyo",
+            Self::Sydney => "sydney",
+            Self::Paris => "paris",
+            Self::SanFrancisco => "sanfrancisco",
+            Self::Off => "off",
+        }
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "按所在城市",
+            Self::Singapore => "新加坡",
+            Self::Shanghai => "上海",
+            Self::Beijing => "北京",
+            Self::HongKong => "香港",
+            Self::Tokyo => "东京",
+            Self::Sydney => "悉尼",
+            Self::Paris => "巴黎",
+            Self::SanFrancisco => "旧金山",
+            Self::Off => "关闭",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 struct Preferences {
@@ -40,6 +104,7 @@ struct Preferences {
     always_on_top: bool,
     key_projection: bool,
     devices_face_pet: bool,
+    scene: SceneChoice,
 }
 
 impl Default for Preferences {
@@ -51,6 +116,7 @@ impl Default for Preferences {
             always_on_top: true,
             key_projection: false,
             devices_face_pet: false,
+            scene: SceneChoice::Auto,
         }
     }
 }
@@ -64,6 +130,7 @@ pub enum PreferenceChange {
     AlwaysOnTop(bool),
     KeyProjection(bool),
     DevicesFacePet(bool),
+    Scene(SceneChoice),
     Autostart(bool),
     #[cfg(target_os = "macos")]
     OverFullscreen(bool),
@@ -80,6 +147,9 @@ struct Position {
 struct SavedSettings {
     preferences: Preferences,
     position: Option<Position>,
+    /// 上次定位换算出的城市场景（不保存坐标）；`location_known` 为假时前端按时区推测。
+    detected_scene: Option<String>,
+    location_known: bool,
     #[cfg(target_os = "macos")]
     macos_input_paused: bool,
     #[cfg(target_os = "macos")]
@@ -143,6 +213,8 @@ pub struct Desktop {
     click_through: AtomicBool,
     #[cfg(any(windows, target_os = "macos"))]
     settings_focused: AtomicBool,
+    #[cfg(any(windows, target_os = "macos"))]
+    focus_active: AtomicBool,
 }
 
 impl Desktop {
@@ -171,6 +243,9 @@ impl Desktop {
 #[serde(rename_all = "camelCase")]
 pub struct PetSettings {
     preferences: Preferences,
+    detected_scene: Option<String>,
+    location_known: bool,
+    focus_menu: bool,
     input_enabled: bool,
     autostart: bool,
     #[cfg(windows)]
@@ -190,8 +265,15 @@ pub fn get_pet_settings(app: AppHandle, desktop: State<'_, Desktop>) -> PetSetti
     };
     #[cfg(target_os = "macos")]
     let over_fullscreen = desktop.file.lock().unwrap().saved.macos_over_fullscreen;
+    let (detected_scene, location_known) = {
+        let file = desktop.file.lock().unwrap();
+        (file.saved.detected_scene.clone(), file.saved.location_known)
+    };
     PetSettings {
         preferences: desktop.file.lock().unwrap().saved.preferences,
+        detected_scene,
+        location_known,
+        focus_menu: cfg!(any(windows, target_os = "macos")),
         input_enabled: desktop.input_enabled(),
         autostart: app.autolaunch().is_enabled().unwrap_or(false),
         #[cfg(windows)]
@@ -291,6 +373,7 @@ pub fn set_pet_preference(
         PreferenceChange::AlwaysOnTop(value) => file.saved.preferences.always_on_top = value,
         PreferenceChange::KeyProjection(value) => file.saved.preferences.key_projection = value,
         PreferenceChange::DevicesFacePet(value) => file.saved.preferences.devices_face_pet = value,
+        PreferenceChange::Scene(value) => file.saved.preferences.scene = value,
         PreferenceChange::Autostart(_) => unreachable!(),
         #[cfg(target_os = "macos")]
         PreferenceChange::OverFullscreen(value) => file.saved.macos_over_fullscreen = value,
@@ -319,10 +402,14 @@ pub fn set_pet_preference(
             | PreferenceChange::Opacity(_)
             | PreferenceChange::KeyProjection(_)
             | PreferenceChange::DevicesFacePet(_)
+            | PreferenceChange::Scene(_)
     ) {
         window
             .emit("pet-preferences", preferences)
             .map_err(|error| error.to_string())?;
+    }
+    if matches!(change, PreferenceChange::Scene(SceneChoice::Auto)) {
+        crate::location::request(&app);
     }
     saved.map_err(|error| error.to_string())
 }
@@ -435,6 +522,8 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         click_through: AtomicBool::new(false),
         #[cfg(any(windows, target_os = "macos"))]
         settings_focused: AtomicBool::new(false),
+        #[cfg(any(windows, target_os = "macos"))]
+        focus_active: AtomicBool::new(false),
     });
 
     let size = app.state::<Desktop>().size(initial.scale);
@@ -480,9 +569,6 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     if let Err(error) = result {
         eprintln!("failed to restore pet position: {error}");
     }
-    if let Err(error) = crate::claude_bridge::start(app.handle()) {
-        eprintln!("failed to start Claude bridge: {error}");
-    }
     #[cfg(windows)]
     setup_tray(app, &tray)?;
     #[cfg(target_os = "macos")]
@@ -515,6 +601,9 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     }
     #[cfg(target_os = "macos")]
     macos::sync(app.handle(), macos_input_paused);
+    if initial.scene == SceneChoice::Auto {
+        crate::location::request(app.handle());
+    }
     if let Ok(position) = window.outer_position() {
         remember_position(app.handle(), position);
     }
@@ -588,6 +677,37 @@ fn bottom_right(monitor: &Monitor, size: LogicalSize<f64>) -> PhysicalPosition<i
         area.position.x + (area.size.width as i32 - size.width - margin).max(0),
         area.position.y + (area.size.height as i32 - size.height - margin).max(0),
     )
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DetectedScene {
+    scene: Option<String>,
+    known: bool,
+}
+
+/// 定位结果回来后记住城市场景并通知桌宠。坐标在 `location` 模块里就已丢弃。
+pub fn set_detected_scene(app: &AppHandle, result: crate::location::LocationResult) {
+    let Some(desktop) = app.try_state::<Desktop>() else {
+        return;
+    };
+    let (scene, known) = match result {
+        crate::location::LocationResult::Found(scene) => (scene.map(str::to_owned), true),
+        // 拒绝或失败时不覆盖上次成功的结果。
+        crate::location::LocationResult::Unavailable => {
+            let file = desktop.file.lock().unwrap();
+            (file.saved.detected_scene.clone(), file.saved.location_known)
+        }
+    };
+    {
+        let mut file = desktop.file.lock().unwrap();
+        if file.saved.detected_scene != scene || file.saved.location_known != known {
+            file.saved.detected_scene = scene.clone();
+            file.saved.location_known = known;
+            schedule_settings_save(app, &mut file);
+        }
+    }
+    let _ = app.emit_to("main", "pet-scene-detected", DetectedScene { scene, known });
 }
 
 pub fn remember_position(app: &AppHandle, at: PhysicalPosition<i32>) {
@@ -724,6 +844,8 @@ impl IdleKind {
 
 #[cfg(any(windows, target_os = "macos"))]
 const IDLE_ITEM_PREFIX: &str = "idle:";
+#[cfg(any(windows, target_os = "macos"))]
+const SCENE_ITEM_PREFIX: &str = "scene:";
 
 /// Builds the pet menu from the current state. The tray and the right-click popup both use it.
 #[cfg(any(windows, target_os = "macos"))]
@@ -744,20 +866,29 @@ fn build_pet_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let visible = desktop.visible.load(Ordering::Relaxed);
     let paused = desktop.paused.load(Ordering::Relaxed);
     let click_through = desktop.click_through.load(Ordering::Relaxed);
-    let (claude_enabled, claude_label) = crate::claude_bridge::menu_state(app);
-    let claude_toggle = CheckMenuItemBuilder::with_id("claude-enabled", "连接 Claude")
-        .checked(claude_enabled)
-        .build(app)?;
-    let claude_status = MenuItemBuilder::with_id("claude-status", claude_label)
-        .enabled(false)
-        .build(app)?;
+    let current_scene = desktop.file.lock().unwrap().saved.preferences.scene;
+    let mut scene_menu = SubmenuBuilder::new(app, "窗外风景");
+    for choice in SceneChoice::ALL {
+        if choice == SceneChoice::Off {
+            scene_menu = scene_menu.separator();
+        }
+        let item = CheckMenuItemBuilder::with_id(format!("{SCENE_ITEM_PREFIX}{}", choice.id()), choice.label())
+            .checked(choice == current_scene)
+            .build(app)?;
+        scene_menu = scene_menu.item(&item);
+        if choice == SceneChoice::Auto {
+            scene_menu = scene_menu.separator();
+        }
+    }
+    let scene_menu = scene_menu.build()?;
+    let focusing = desktop.focus_active.load(Ordering::Relaxed);
     MenuBuilder::new(app)
         .text("settings", "设置…")
         .separator()
         .item(&idle_menu)
+        .text("focus", if focusing { "结束专注" } else { "专注 25 分钟" })
         .separator()
-        .item(&claude_toggle)
-        .item(&claude_status)
+        .item(&scene_menu)
         .separator()
         .text("visibility", if visible { "隐藏桌宠" } else { "显示桌宠" })
         .text("pause-input", if paused { "恢复键鼠响应" } else { "暂停键鼠响应" })
@@ -785,8 +916,12 @@ fn menu_action(app: &AppHandle, id: &str) -> Option<MenuAction> {
         }
         "click-through" => MenuAction::EnablePassThrough,
         "reset-position" => MenuAction::Reset,
-        "claude-enabled" => MenuAction::ToggleClaude,
+        "focus" => MenuAction::Focus(!desktop.focus_active.load(Ordering::Relaxed)),
         "quit" => MenuAction::Quit,
+        _ if id.starts_with(SCENE_ITEM_PREFIX) => {
+            let name = &id[SCENE_ITEM_PREFIX.len()..];
+            MenuAction::Scene(SceneChoice::ALL.into_iter().find(|choice| choice.id() == name)?)
+        }
         _ => MenuAction::PlayIdle(IdleKind::from_name(id.strip_prefix(IDLE_ITEM_PREFIX)?)?),
     })
 }
@@ -828,7 +963,9 @@ pub enum MenuAction {
     EnablePassThrough,
     DisablePassThrough,
     Reset,
-    ToggleClaude,
+    Scene(SceneChoice),
+    /// true 开始一轮专注，false 结束。
+    Focus(bool),
     Quit,
     PlayIdle(IdleKind),
 }
@@ -882,13 +1019,20 @@ pub fn run_menu_action(app: &AppHandle, action: MenuAction) -> Result<(), String
                 reset_position(&window, desktop.size(scale))?;
                 set_visible(&window, &desktop, true)?;
             }
-            MenuAction::ToggleClaude => {
-                let (enabled, _) = crate::claude_bridge::menu_state(app);
-                if let Err(error) = crate::claude_bridge::set_enabled(app, !enabled) {
-                    eprintln!("切换 Claude 联动失败: {error}");
-                    // 失败时重建菜单，让勾选状态回到实际值。
-                    refresh_tray_menu(app)?;
+            MenuAction::Scene(choice) => {
+                if let Err(error) =
+                    set_pet_preference(app.clone(), app.state(), PreferenceChange::Scene(choice))
+                {
+                    eprintln!("切换窗外风景失败: {error}");
                 }
+                // 无论成功与否都重建菜单，让勾选回到实际的选择。
+                refresh_tray_menu(app)?;
+            }
+            MenuAction::Focus(start) => {
+                if start && !desktop.visible.load(Ordering::Relaxed) {
+                    set_visible(&window, &desktop, true)?;
+                }
+                window.emit("pet-focus", if start { "start" } else { "stop" })?;
             }
             MenuAction::PlayIdle(kind) => {
                 // Only show a hidden pet: showing a visible one would steal focus on macOS.
@@ -902,6 +1046,25 @@ pub fn run_menu_action(app: &AppHandle, action: MenuAction) -> Result<(), String
         Ok(())
     };
     apply().map_err(|e| e.to_string())
+}
+
+/// 桌宠前端在专注开始 / 结束时同步状态，让菜单显示「专注」或「结束专注」。
+#[tauri::command]
+pub fn set_focus_active(window: WebviewWindow, active: bool) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("只有桌宠窗口可以更新专注状态".into());
+    }
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        let app = window.app_handle();
+        let desktop = app.state::<Desktop>();
+        if desktop.focus_active.swap(active, Ordering::Relaxed) != active {
+            refresh_tray_menu(app).map_err(|e| e.to_string())?;
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let _ = active;
+    Ok(())
 }
 
 /// Shows the native pet menu at the cursor. Its clicks arrive through the global menu handler.

@@ -12,6 +12,7 @@ export interface PetPreferences {
   alwaysOnTop: boolean;
   keyProjection: boolean;
   devicesFacePet: boolean;
+  scene?: import('./scene').SceneChoice;
 }
 
 export type PreferenceChange =
@@ -22,20 +23,13 @@ export type PreferenceChange =
 
 export interface PetSettings {
   preferences: PetPreferences;
+  detectedScene?: string | null;
+  locationKnown?: boolean;
   inputEnabled: boolean;
   autostart: boolean;
   gameMode?: boolean;
   macosInput?: MacosInputStatus;
   overFullscreen?: boolean;
-}
-
-export type ClaudeHookInstall = 'installed' | 'outdated' | 'missing' | 'unreadable';
-
-export interface ClaudeBridgeInfo {
-  status: import('./claudeStatus').ClaudeStatus;
-  listening: boolean;
-  hooks: ClaudeHookInstall;
-  settingsPath?: string | null;
 }
 
 export type MacosInputStatus = 'running' | 'paused' | 'needsPermission' | 'unavailable' | 'unsupported';

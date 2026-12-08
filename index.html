@@ -29,14 +29,33 @@
             <option value="sleep">趴桌打瞌睡</option>
           </select>
         </label>
-        <label class="projection-setting">Claude 状态
-          <select id="claude-debug">
-            <option value="idle">空闲</option>
-            <option value="busy:1">忙碌</option>
-            <option value="busy:3">忙碌（3 个会话）</option>
-            <option value="attention:1">需要你</option>
-            <option value="done">完成</option>
-            <option value="error">出错</option>
+        <label class="projection-setting">窗外
+          <select id="scene-choice">
+            <option value="auto">自动</option>
+            <option value="singapore">新加坡</option>
+            <option value="shanghai">上海</option>
+            <option value="beijing">北京</option>
+            <option value="hongkong">香港</option>
+            <option value="tokyo">东京</option>
+            <option value="sydney">悉尼</option>
+            <option value="paris">巴黎</option>
+            <option value="sanfrancisco">旧金山</option>
+            <option value="off">关闭</option>
+          </select>
+          <select id="scene-hour" aria-label="模拟时间">
+            <option value="">现在</option>
+            <option value="7">清晨</option>
+            <option value="12">白天</option>
+            <option value="18">傍晚</option>
+            <option value="22">夜晚</option>
+          </select>
+        </label>
+        <label class="projection-setting">番茄钟
+          <select id="focus-debug">
+            <option value="">选择…</option>
+            <option value="1500000">专注 25 分钟</option>
+            <option value="8000">专注 8 秒（测试）</option>
+            <option value="stop">结束</option>
           </select>
         </label>
       </header>
