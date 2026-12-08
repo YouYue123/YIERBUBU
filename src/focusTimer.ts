@@ -30,6 +30,13 @@ export function onFocusSign(x: number, y: number): boolean {
   return x >= board.x - 4 && x <= board.x + board.width + 4 && y >= board.y - 4 && y <= board.y + board.height + 4;
 }
 
+const closeButton = { x: board.x + board.width - 15, y: board.y + 13, radius: 8 };
+
+/** 挂牌右上角的结束按钮（场景坐标，略放大点击范围）。 */
+export function onFocusSignClose(x: number, y: number): boolean {
+  return Math.hypot(x - closeButton.x, y - closeButton.y) <= closeButton.radius + 6;
+}
+
 function formatClock(ms: number): string {
   const seconds = Math.max(0, Math.ceil(ms / 1000));
   return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
@@ -115,11 +122,29 @@ export function drawFocusTimer(ctx: CanvasRenderingContext2D, view: FocusView, r
   ctx.textBaseline = 'middle';
   ctx.font = `800 14px ${font}`;
   const titleWidth = ctx.measureText(title).width;
-  const titleLeft = x + width / 2 - (titleWidth + 22) / 2;
+  const titleLeft = x + width / 2 - (titleWidth + 22) / 2 - 8;
   drawTomato(ctx, titleLeft + 8, y + 15, view.phase === 'focus' ? palette.accent : '#8fd18f');
   ctx.fillStyle = palette.text;
   ctx.textAlign = 'left';
   ctx.fillText(title, titleLeft + 22, y + 15);
+
+  // 结束按钮
+  if (!done) {
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(closeButton.x, closeButton.y, closeButton.radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(closeButton.x - 3, closeButton.y - 3);
+    ctx.lineTo(closeButton.x + 3, closeButton.y + 3);
+    ctx.moveTo(closeButton.x + 3, closeButton.y - 3);
+    ctx.lineTo(closeButton.x - 3, closeButton.y + 3);
+    ctx.stroke();
+  }
 
   // 倒计时
   ctx.textAlign = 'center';

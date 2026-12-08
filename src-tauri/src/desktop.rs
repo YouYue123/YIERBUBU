@@ -1032,7 +1032,8 @@ pub fn run_menu_action(app: &AppHandle, action: MenuAction) -> Result<(), String
                 if start && !desktop.visible.load(Ordering::Relaxed) {
                     set_visible(&window, &desktop, true)?;
                 }
-                window.emit("pet-focus", if start { "start" } else { "stop" })?;
+                // 只发「切换」：菜单标签可能落后于前端的真实状态，由前端决定开始还是结束。
+                window.emit("pet-focus", "toggle")?;
             }
             MenuAction::PlayIdle(kind) => {
                 // Only show a hidden pet: showing a visible one would steal focus on macOS.

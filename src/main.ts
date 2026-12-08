@@ -23,7 +23,7 @@ import { drawCheekPinchFrame, type CheekPinchMotion } from './cheekPinch';
 import { showKeyProjection } from './keyProjection';
 import { tauri, type PetPreferences, type PetSettings } from './desktopApi';
 import { drawSceneBackdrop, msUntilDayPartChange, sceneFromTimeZone, type SceneChoice, type SceneId } from './scene';
-import { breakMs, drawFocusTimer, focusMs, focusRingMs, onFocusSign, type FocusPhase } from './focusTimer';
+import { breakMs, drawFocusTimer, focusMs, focusRingMs, onFocusSign, onFocusSignClose, type FocusPhase } from './focusTimer';
 
 const contactProgress = 0.75;
 const minTapProgress = 0.94;
@@ -342,7 +342,9 @@ async function startBearScene(
   let backdrop: SceneId | null = null;
   let dayPartTimer: number | undefined;
   // 番茄钟：endsAt 用墙钟时间，睡眠唤醒后也准。
-  let focus: { phase: FocusPhase; endsAt: number; totalMs: number } | null = null;
+  // 存进 localStorage，页面重载（开发热更新、WebView 重启）后计时照常继续，菜单也不会和状态脱节。
+  const focusStorageKey = 'yierbubu.focus';
+  let focus: { phase: FocusPhase; endsAt: number; totalMs: number } | null = loadFocus();
   let focusRingAt: number | null = null;
   let focusTimer: number | undefined;
 
@@ -971,7 +973,26 @@ async function startBearScene(
     return focusRingAt !== null && now - focusRingAt < focusRingMs;
   }
 
+  function loadFocus(): { phase: FocusPhase; endsAt: number; totalMs: number } | null {
+    try {
+      const saved = JSON.parse(localStorage.getItem(focusStorageKey) ?? 'null');
+      if (saved && (saved.phase === 'focus' || saved.phase === 'break')
+        && typeof saved.endsAt === 'number' && typeof saved.totalMs === 'number' && saved.endsAt > Date.now()) {
+        return { phase: saved.phase, endsAt: saved.endsAt, totalMs: saved.totalMs };
+      }
+    } catch {
+      // 损坏的记录直接丢弃。
+    }
+    return null;
+  }
+
   function syncFocusMenu(): void {
+    try {
+      if (focus) localStorage.setItem(focusStorageKey, JSON.stringify(focus));
+      else localStorage.removeItem(focusStorageKey);
+    } catch {
+      // 存不下也不影响本次计时。
+    }
     void tauri?.core.invoke('set_focus_active', { active: focus !== null }).catch((error: unknown) => {
       console.error('同步专注状态失败', error);
     });
@@ -1005,6 +1026,7 @@ async function startBearScene(
       focus = { phase: 'break', endsAt: Date.now() + breakMs, totalMs: breakMs };
       status.textContent = `${character}专注完成，休息 5 分钟`;
       ringFocus();
+      syncFocusMenu();
       // 休息开始先伸个懒腰，之后随机待机照常。
       playIdle('stretch');
     } else {
@@ -1235,6 +1257,11 @@ async function startBearScene(
     }
     if (isManualIdle()) recordActivity(true);
     const point = scenePoint(event);
+    if (focus && onFocusSignClose(point.x, point.y)) {
+      stopFocus();
+      canvas.title = '';
+      return;
+    }
     if (focus && onFocusSign(point.x, point.y)) {
       const minutes = Math.ceil(Math.max(0, focus.endsAt - Date.now()) / 60_000);
       status.textContent = focus.phase === 'focus' ? `专注还剩 ${minutes} 分钟` : `休息还剩 ${minutes} 分钟`;
@@ -1369,8 +1396,9 @@ async function startBearScene(
       detectedScene = payload;
       updateBackdrop();
     });
-    void petWindow.listen<'start' | 'stop'>('pet-focus', ({ payload }) => {
-      if (payload === 'start') startFocus();
+    void petWindow.listen<'start' | 'stop' | 'toggle'>('pet-focus', ({ payload }) => {
+      // 菜单只发「切换」，以桌宠自己的计时状态为准。
+      if (payload === 'toggle' ? !focus : payload === 'start') startFocus();
       else stopFocus();
     });
     void petWindow.listen('pet-exit', () => {
@@ -1406,6 +1434,9 @@ async function startBearScene(
   updateSceneLabel();
   resizeCanvas();
   updateBackdrop();
+  // 启动时把专注状态（可能是重载前留下的）同步给原生菜单。
+  syncFocusMenu();
+  scheduleFocusTick();
   if (entranceStartedAt !== null) scheduleMotion();
   updateIdleScene();
 }
