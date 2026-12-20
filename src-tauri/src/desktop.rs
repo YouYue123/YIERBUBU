@@ -38,6 +38,7 @@ pub enum SceneChoice {
     #[default]
     Auto,
     Singapore,
+    Bali,
     Shanghai,
     Beijing,
     HongKong,
@@ -49,9 +50,10 @@ pub enum SceneChoice {
 }
 
 impl SceneChoice {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 11] = [
         Self::Auto,
         Self::Singapore,
+        Self::Bali,
         Self::Shanghai,
         Self::Beijing,
         Self::HongKong,
@@ -67,6 +69,7 @@ impl SceneChoice {
         match self {
             Self::Auto => "auto",
             Self::Singapore => "singapore",
+            Self::Bali => "bali",
             Self::Shanghai => "shanghai",
             Self::Beijing => "beijing",
             Self::HongKong => "hongkong",
@@ -83,6 +86,7 @@ impl SceneChoice {
         match self {
             Self::Auto => "按所在城市",
             Self::Singapore => "新加坡",
+            Self::Bali => "巴厘岛",
             Self::Shanghai => "上海",
             Self::Beijing => "北京",
             Self::HongKong => "香港",

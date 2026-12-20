@@ -5,8 +5,9 @@ use std::sync::OnceLock;
 use tauri::AppHandle;
 
 /// 已经画好的城市场景：(id, 纬度, 经度, 半径 km)。id 要和前端 `SceneId` 一致。
-const SCENES: [(&str, f64, f64, f64); 8] = [
+const SCENES: [(&str, f64, f64, f64); 9] = [
     ("singapore", 1.3521, 103.8198, 60.0),
+    ("bali", -8.4095, 115.1889, 80.0),
     ("shanghai", 31.2304, 121.4737, 80.0),
     ("beijing", 39.9042, 116.4074, 80.0),
     ("hongkong", 22.3193, 114.1694, 40.0),
@@ -80,6 +81,8 @@ mod tests {
     fn maps_coordinates_to_drawn_cities() {
         assert_eq!(nearest_scene(1.2834, 103.8607), Some("singapore")); // Marina Bay
         assert_eq!(nearest_scene(1.4927, 103.7414), Some("singapore")); // Johor Bahru is close enough
+        assert_eq!(nearest_scene(-8.7467, 115.1671), Some("bali")); // Ngurah Rai airport
+        assert_eq!(nearest_scene(-8.8291, 115.0849), Some("bali")); // Uluwatu
         assert_eq!(nearest_scene(31.2397, 121.4998), Some("shanghai")); // The Bund
         assert_eq!(nearest_scene(22.2783, 114.1747), Some("hongkong")); // Wan Chai
         assert_eq!(nearest_scene(37.3382, -121.8863), Some("sanfrancisco")); // San Jose

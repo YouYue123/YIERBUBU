@@ -3,12 +3,13 @@
 
 import { ink } from './bearScene';
 
-export const sceneIds = ['singapore', 'shanghai', 'beijing', 'hongkong', 'tokyo', 'sydney', 'paris', 'sanfrancisco'] as const;
+export const sceneIds = ['singapore', 'bali', 'shanghai', 'beijing', 'hongkong', 'tokyo', 'sydney', 'paris', 'sanfrancisco'] as const;
 export type SceneId = typeof sceneIds[number];
 export type SceneChoice = 'auto' | SceneId | 'off';
 
 export const sceneLabels: Record<SceneId, string> = {
   singapore: '新加坡',
+  bali: '巴厘岛',
   shanghai: '上海',
   beijing: '北京',
   hongkong: '香港',
@@ -21,6 +22,7 @@ export const sceneLabels: Record<SceneId, string> = {
 // 定位不可用时按系统时区猜城市（同一时区多座城市时取最常见的那座）。
 const timeZoneScenes: Record<string, SceneId> = {
   'Asia/Singapore': 'singapore',
+  'Asia/Makassar': 'bali',
   'Asia/Shanghai': 'shanghai',
   'Asia/Chongqing': 'shanghai',
   'Asia/Hong_Kong': 'hongkong',
@@ -843,8 +845,107 @@ function drawSanFrancisco(ctx: CanvasRenderingContext2D, palette: Palette): void
   }
 }
 
+/** 多层茅草顶的梅鲁塔，从下往上层层收窄。 */
+function drawMeru(ctx: CanvasRenderingContext2D, palette: Palette, x: number, base: number, tiers: number, half: number, step: number): void {
+  const thatch = palette.lit ? '#594a5c' : '#75605a';
+  // 石台与塔身
+  paint(ctx, palette.lit ? '#b9a7ac' : '#d9cdbd', (p) => p.rect(x - half * 0.95, base - 7, half * 1.9, 7), 1.8);
+  paint(ctx, '#c9583f', (p) => p.rect(x - half * 0.55, base - 20, half * 1.1, 13), 1.8);
+  ctx.fillStyle = palette.lit ? '#ffd879' : '#f2c14e';
+  ctx.fillRect(x - 2.5, base - 17, 5, 10);
+  for (let i = 0; i < tiers; i++) {
+    const width = half * (1 - (i / tiers) * 0.68);
+    const eave = base - 18 - i * step;
+    if (i > 0) paint(ctx, '#e0a24a', (p) => p.rect(x - width * 0.4, eave - 1, width * 0.8, step * 0.5), 1.2);
+    paint(ctx, thatch, (p) => {
+      p.moveTo(x - width, eave);
+      p.quadraticCurveTo(x - width * 0.55, eave - step * 0.25, x - width * 0.4, eave - step * 0.72);
+      p.lineTo(x + width * 0.4, eave - step * 0.72);
+      p.quadraticCurveTo(x + width * 0.55, eave - step * 0.25, x + width, eave);
+      p.closePath();
+    }, 1.7);
+  }
+  // 塔尖
+  const top = base - 18 - (tiers - 1) * step - step * 0.72;
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.moveTo(x, top);
+  ctx.lineTo(x, top - 6);
+  ctx.stroke();
+}
+
+function drawBali(ctx: CanvasRenderingContext2D, palette: Palette): void {
+  const night = palette.skyTop === palettes.night.skyTop;
+  // 阿贡火山
+  paint(ctx, night ? '#34466f' : palette.lit ? '#b98592' : '#8fb5b8', (p) => {
+    p.moveTo(glass.left - 2, 182);
+    p.quadraticCurveTo(58, 158, 72, 124);
+    p.lineTo(78, 127);
+    p.lineTo(85, 123);
+    p.quadraticCurveTo(108, 168, glass.right + 2, 190);
+    p.lineTo(glass.right + 2, waterline);
+    p.lineTo(glass.left - 2, waterline);
+    p.closePath();
+  }, 2);
+  // 湖边树林
+  paint(ctx, night ? '#2c5552' : palette.lit ? '#8a9a62' : '#7fbf78', (p) => {
+    p.moveTo(glass.left - 2, waterline);
+    p.lineTo(glass.left - 2, 190);
+    p.quadraticCurveTo(48, 180, 66, 191);
+    p.quadraticCurveTo(92, 182, 116, 191);
+    p.quadraticCurveTo(150, 180, glass.right + 2, 188);
+    p.lineTo(glass.right + 2, waterline);
+    p.closePath();
+  }, 1.8);
+  drawBay(ctx, palette, [62, 112, 150]);
+  // 水神庙：湖上一高一矮两座梅鲁塔
+  drawMeru(ctx, palette, 62, 209, 3, 15, 11);
+  drawMeru(ctx, palette, 112, 211, 7, 22, 11);
+  // 沙滩和椰子树
+  paint(ctx, palette.lit ? '#d9b68f' : '#f6dfb0', (p) => {
+    p.moveTo(140, glass.bottom + 2);
+    p.quadraticCurveTo(160, 216, glass.right + 2, 214);
+    p.lineTo(glass.right + 2, glass.bottom + 2);
+    p.closePath();
+  }, 1.8);
+  const crownX = 168;
+  const crownY = 142;
+  paint(ctx, '#a9764f', (p) => {
+    p.moveTo(180, 224);
+    p.quadraticCurveTo(180, 176, crownX - 2, crownY);
+    p.lineTo(crownX + 3, crownY);
+    p.quadraticCurveTo(187, 176, 188, 224);
+    p.closePath();
+  }, 1.8);
+  for (const [dx, dy] of [[-28, 12], [28, 14], [-25, -8], [26, -7], [-8, -22], [13, -20]] as const) {
+    paint(ctx, night ? '#3f7d62' : '#69b56c', (p) => {
+      p.moveTo(crownX, crownY);
+      p.quadraticCurveTo(crownX + dx * 0.5, crownY + dy - 13, crownX + dx, crownY + dy);
+      p.quadraticCurveTo(crownX + dx * 0.5, crownY + dy - 4, crownX, crownY);
+      p.closePath();
+    }, 1.5);
+  }
+  for (const dx of [-3, 4]) paint(ctx, '#8a5a3c', (p) => p.arc(crownX + dx, crownY + 3, 3, 0, Math.PI * 2), 1.4);
+  // 蜘蛛船（jukung）
+  paint(ctx, '#ff9b6b', (p) => {
+    p.moveTo(79, 222);
+    p.lineTo(79, 202);
+    p.lineTo(93, 220);
+    p.closePath();
+  }, 1.6);
+  paint(ctx, '#ffffff', (p) => {
+    p.moveTo(64, 221);
+    p.quadraticCurveTo(80, 227, 98, 221);
+    p.quadraticCurveTo(92, 230, 80, 230);
+    p.quadraticCurveTo(68, 230, 64, 221);
+    p.closePath();
+  }, 1.6);
+}
+
 const cityPainters: Record<SceneId, (ctx: CanvasRenderingContext2D, palette: Palette) => void> = {
   singapore: drawSingapore,
+  bali: drawBali,
   shanghai: drawShanghai,
   beijing: drawBeijing,
   hongkong: drawHongKong,
