@@ -30,6 +30,8 @@ import { drawSceneBackdrop, msUntilDayPartChange, sceneFromTimeZone, type SceneC
 import { drawHolidayRoom, holidayAt, holidayHats, holidayWindowDecor, type Holiday } from './holiday';
 import { flushStats, recordKey, todayStats } from './stats';
 import { drawStatsCard, onStatsCard } from './statsCard';
+import { ClaudeOverlay, type ClaudeDone, type ClaudeStatus } from './claudeStatus';
+import { WorkActor, WorkRhythm, type WorkFace } from './claudeWork';
 import { cutVisit, drawVisit, isPrank, otherCharacter, randomPrank, visitDuration, visitLabel, type Prank, type Visit } from './visit';
 
 const contactProgress = 0.75;
@@ -48,6 +50,13 @@ const sweatFadeMs = 240;
 const fishingExitMs = 1_340;
 const fishingCycleStartMs = fishingEnterMs * fishingHandoff;
 const fishingEntryOffsetMs = 62;
+// Claude 干活时：忙久了冒汗，你不在时偶尔歇口气吃喝两口；你一敲键盘就让位。
+const claudeSweatAfterMs = 120_000;
+const claudeUserQuietMs = 1_200;
+const claudeBreakEveryMs = 5 * 60_000;
+const claudeBreakQuietMs = 20_000;
+const claudeBreaks: readonly IdleKind[] = ['tea', 'boba', 'cola', 'cookie'];
+const claudeFrameMs = 33;
 
 type PetAction =
   | { kind: 'key' | 'backgroundKey'; code: string; down: boolean }
@@ -63,6 +72,8 @@ interface KeyMotion {
   holds: number;
   progress: number;
   completingTap: boolean;
+  /** Claude 随手点的键，头不跟着转过去。 */
+  ambient?: boolean;
 }
 
 interface HandTarget {
@@ -318,6 +329,21 @@ async function startBearScene(
       if (visitControl.value) requestVisit(isPrank(visitControl.value) ? visitControl.value : undefined);
       visitControl.value = '';
     });
+    // 浏览器预览没有 Claude 钩子，用下拉框模拟各种状态。
+    const claudeControl = document.querySelector<HTMLSelectElement>('#claude-debug')!;
+    claudeControl.addEventListener('change', () => {
+      const [state, detail = 'thinking', count = '1'] = claudeControl.value.split(':');
+      const finished = state === 'done' || state === 'error';
+      applyClaudeStatus({
+        state: finished ? 'idle' : state as ClaudeStatus['state'],
+        activity: state === 'busy' ? detail as ClaudeStatus['activity'] : 'thinking',
+        ask: state === 'attention' ? detail as ClaudeStatus['ask'] : null,
+        activeCount: finished || state === 'idle' ? 0 : Number(count),
+        cwdName: 'YIERBUBU',
+        enabled: true,
+      });
+      if (finished) notifyClaudeDone({ ok: state === 'done', cwdName: 'YIERBUBU' });
+    });
     const holidayControl = document.querySelector<HTMLSelectElement>('#holiday-debug')!;
     holidayControl.addEventListener('change', () => {
       holidayOverride = holidayControl.value === '' ? null : holidayControl.value as Holiday | 'none';
@@ -371,6 +397,17 @@ async function startBearScene(
   let statsSignVisible = localStorage.getItem(statsSignKey) === 'on';
   // 另一位角色来串门表演；期间画面上只有一个角色。
   let visit: Visit | null = null;
+  const claude = new ClaudeOverlay();
+  const claudeActor = new WorkActor();
+  const claudeRhythm = new WorkRhythm();
+  let claudeBusySince: number | null = null;
+  let claudeBreakAt = Infinity;
+  let claudeTypingTimer: number | undefined;
+  let claudeDoneTimer: number | undefined;
+  let claudeFrameTimer: number | undefined;
+  let claudeTapSeq = 0;
+  let lastUserKeyAt = -Infinity;
+  let lastUserActivityAt = performance.now();
 
   function setProjectionEnabled(enabled: boolean): void {
     projectionEnabled = enabled;
@@ -537,13 +574,15 @@ async function startBearScene(
     setHolidayHat(holiday ? holidayHats[holiday] : null);
     renderScene();
     if (exitStartedAt === null && entranceStartedAt === null) {
-      // 场景各分支可能留下透明度或变换，番茄钟总是按满不透明度、场景坐标绘制。
+      // 场景各分支可能留下透明度或变换，挂牌和气泡总是按满不透明度、场景坐标绘制。
       ctx.save();
       ctx.setTransform(canvas.width / scene.width, 0, 0, canvas.height / scene.height, 0, 0);
       ctx.globalAlpha = 1;
       ctx.globalCompositeOperation = 'source-over';
       const now = performance.now();
       if (statsSignVisible) drawStatsCard(ctx, todayStats().keys);
+      claude.lowered = statsSignVisible;
+      claude.draw(ctx, now, reducedMotion.matches, character);
       ctx.restore();
     }
   }
@@ -584,6 +623,7 @@ async function startBearScene(
       endVisit(now);
     }
     updateCharacterSwitch(now);
+    const claudeFace = claudeFaceAt(now);
     const sweatMotion = sweat && {
       elapsedMs: reducedMotion.matches ? 750 : now - sweat.startedAt,
       opacity: reducedMotion.matches ? 1
@@ -629,7 +669,7 @@ async function startBearScene(
     }
     if (!fishing || amount === 0) {
       headHitArea = drawBearScene(ctx, left.pose, right.pose, workstation, character, facing, headRub, sweatMotion,
-        undefined, 1, deskIdle);
+        undefined, 1, deskIdle, false, undefined, claudeFace);
       return;
     }
 
@@ -716,6 +756,12 @@ async function startBearScene(
         scheduleMotion();
         return;
       }
+      // Claude 干活时桌宠也在「上班」，不自己开始待机动作（菜单手动触发的照常）。
+      if (claudeWorking()) {
+        lastActivityAt = now;
+        scheduleIdleTick(now);
+        return;
+      }
       // 移动鼠标时只记录时间，等到原来的定时器到期再按最新活动时间计算下一步。
       if (now >= lastActivityAt + idleDelayMs) {
         startIdle(pickLongIdle(now), now);
@@ -748,6 +794,7 @@ async function startBearScene(
   // deliberate：按下按键或左键点按桌宠。手动触发的待机只会被这类操作打断。
   function recordActivity(deliberate = false): void {
     if (!inputEnabled) return;
+    lastUserActivityAt = performance.now();
     if (deliberate && visit) {
       cutVisit(visit, performance.now() - visit.startedAt);
       scheduleMotion();
@@ -883,7 +930,7 @@ async function startBearScene(
     for (const [key, motion] of motions) {
       // 顺序按最近一次按下更新。每只爪优先照顾自己这侧最后按的键。
       if (keyPosition(key, devicesFacePet).hand === 'right') rightTarget = motion;
-      if (motion.holds > 0 || motion.completingTap) activeKey = key;
+      if (!motion.ambient && (motion.holds > 0 || motion.completingTap)) activeKey = key;
       const depth = pressDepthAt(motion.progress);
       if (depth > 0) depths.set(key, depth);
     }
@@ -954,6 +1001,12 @@ async function startBearScene(
     }
     else {
       previousTime = 0;
+      if (claudeAnimating(time)) {
+        // 只剩气泡和表情在动时降到约 30 帧，Claude 干活动辄几十分钟，省点电。
+        window.clearTimeout(claudeFrameTimer);
+        claudeFrameTimer = window.setTimeout(scheduleMotion, claudeFrameMs - 8);
+        if (idleTimer !== undefined) return;
+      }
       if (!activeIdle && !idleExit && !pendingIdle) scheduleIdleTick(performance.now());
     }
   }
@@ -1002,18 +1055,31 @@ async function startBearScene(
     }, rapidKeyGapMs + sweatFadeMs);
   }
 
-  function hold(source: string, key: KeyPlacement, fromKeyboard = false): void {
+  function isClaudeSource(source: string): boolean {
+    return source.startsWith('claude:');
+  }
+
+  function hold(source: string, key: KeyPlacement, fromKeyboard = false, ambient = false): void {
     if (inputs.has(source)) return;
+    const quiet = isClaudeSource(source);
+    if (!quiet) lastUserKeyAt = performance.now();
     if (fromKeyboard) recordKeyPress();
     const motion = motions.get(key) ?? { key, holds: 0, progress: 0, completingTap: false };
     inputs.set(source, motion);
+    if (!ambient) motion.ambient = false;
     if (motion.holds++ > 0) {
       if (fromKeyboard) scheduleMotion();
       return;
     }
     motion.completingTap = true;
+    motion.ambient = ambient;
     motions.delete(key);
     motions.set(key, motion);
+    // Claude 代敲的键不投影、不播报，也不计入今日统计。
+    if (quiet) {
+      scheduleMotion();
+      return;
+    }
     if (projectionEnabled && !fishingFrameVisible && !characterSwitch && entranceStartedAt === null) {
       showKeyProjection(projectionLayer, key, character, workstation.devicesFacePet);
     }
@@ -1024,7 +1090,117 @@ async function startBearScene(
     const motion = inputs.get(source);
     if (!motion) return;
     inputs.delete(source);
-    if (--motion.holds === 0) updateInput(motion);
+    if (--motion.holds > 0) return;
+    if (isClaudeSource(source)) scheduleMotion();
+    else updateInput(motion);
+  }
+
+  /** 正在干活或等你确认；气泡收起后的安静等待不算，桌宠可以照常发呆。 */
+  function claudeWorking(): boolean {
+    return claude.status.state === 'busy' || claude.status.state === 'attention';
+  }
+
+  function claudeFaceAt(now: number): WorkFace | null {
+    claude.sync(now);
+    return claudeActor.update(claude.mood(now), now, reducedMotion.matches, now - lastUserKeyAt < claudeUserQuietMs);
+  }
+
+  function claudeAnimating(now: number): boolean {
+    return !document.hidden && !reducedMotion.matches && (claude.animating(now) || !claudeActor.settled());
+  }
+
+  function redrawClaude(): void {
+    if (reducedMotion.matches) render();
+    else scheduleMotion();
+  }
+
+  function claudeHandsFree(now: number): boolean {
+    if (claude.mode(now) !== 'busy' || document.hidden || reducedMotion.matches) return false;
+    if (activeIdle || idleExit || pendingIdle || characterSwitch || visit || entranceStartedAt !== null || exitStartedAt !== null) return false;
+    if (headRubGesture || cheekPinchGesture || cheekPinch.amount > 0 || pendingKeyTap || mouseIdleTimer !== undefined) return false;
+    if (now - lastUserKeyAt < claudeUserQuietMs) return false;
+    for (const source of inputs.keys()) if (!isClaudeSource(source)) return false;
+    return true;
+  }
+
+  function keepClaudeSweat(now: number, untilMs: number): void {
+    sweat = { startedAt: sweat?.startedAt ?? now, lastPressAt: now + untilMs };
+    window.clearTimeout(sweatIdleTimer);
+    sweatIdleTimer = window.setTimeout(() => {
+      clearSweat();
+      scheduleMotion();
+    }, untilMs + rapidKeyGapMs + sweatFadeMs);
+  }
+
+  function claudeTypeTick(): void {
+    claudeTypingTimer = undefined;
+    if (claude.status.state !== 'busy') return;
+    const now = performance.now();
+    let wait = 200;
+    if (claudeHandsFree(now)) {
+      if (now >= claudeBreakAt && now - lastUserActivityAt >= claudeBreakQuietMs) {
+        // 干了好一会儿，趁你不在歇口气；动作演完接着干。
+        claudeBreakAt = now + claudeBreakEveryMs * (0.8 + Math.random() * 0.6);
+        startIdle(claudeBreaks[Math.floor(Math.random() * claudeBreaks.length)], now);
+        scheduleIdleTick(now);
+        scheduleMotion();
+      } else {
+        const tap = claudeRhythm.next(claude.activity);
+        const key = tap.code === undefined ? undefined : keyForCode(tap.code);
+        wait = tap.waitMs;
+        if (key) {
+          const source = `claude:${claudeTapSeq++}`;
+          hold(source, key, false, !tap.glance);
+          window.setTimeout(() => release(source), tap.holdMs);
+          const typing = claude.activity === 'editing' || claude.activity === 'team';
+          if (typing && claudeBusySince !== null && now - claudeBusySince > claudeSweatAfterMs) keepClaudeSweat(now, wait);
+        }
+      }
+    }
+    claudeTypingTimer = window.setTimeout(claudeTypeTick, wait);
+  }
+
+  function updateClaudeTyping(): void {
+    if (claude.status.state === 'busy') {
+      claudeTypingTimer ??= window.setTimeout(claudeTypeTick, 200);
+    } else {
+      window.clearTimeout(claudeTypingTimer);
+      claudeTypingTimer = undefined;
+    }
+  }
+
+  function applyClaudeStatus(next: ClaudeStatus): void {
+    const now = performance.now();
+    const wasWorking = claudeWorking();
+    const wasAsking = claude.status.state === 'attention';
+    claude.setStatus(next, now);
+    const asking = next.state === 'attention';
+    if (claudeWorking() && (!wasWorking || (asking && !wasAsking))) {
+      // 随机待机让位；手动选的待机照常演完，气泡叠在上面。
+      if (activeIdle && !activeIdle.manual) wakeFromIdle();
+      else if (pendingIdle && !pendingIdle.manual) pendingIdle = null;
+    }
+    if (next.state === 'idle') {
+      claudeBusySince = null;
+      claudeBreakAt = Infinity;
+    } else if (claudeBusySince === null) {
+      claudeBusySince = now;
+      claudeBreakAt = now + claudeBreakEveryMs;
+    }
+    if (asking && !wasAsking) status.textContent = `Claude 在等你${next.cwdName ? `（${next.cwdName}）` : ''}`;
+    updateClaudeTyping();
+    redrawClaude();
+  }
+
+  function notifyClaudeDone(done: ClaudeDone): void {
+    const now = performance.now();
+    claude.notifyDone(done, now);
+    const project = done.cwdName ? `（${done.cwdName}）` : '';
+    status.textContent = done.ok ? `Claude 完成了任务${project}` : `Claude 的任务出错了${project}`;
+    window.clearTimeout(claudeDoneTimer);
+    // 减少动态效果时不跑逐帧动画，靠定时器在到期时重绘一次。
+    claudeDoneTimer = window.setTimeout(redrawClaude, (claude.doneEndsIn(now) ?? 0) + 30);
+    redrawClaude();
   }
 
   function updateBackdrop(): void {
@@ -1268,6 +1444,12 @@ async function startBearScene(
     }
     if (isManualIdle()) recordActivity(true);
     const point = scenePoint(event);
+    // 点一下桌宠就收起完成气泡；点在气泡上只收起，不拖动也不敲键。
+    const onBubble = claude.hitTest(point.x, point.y, performance.now());
+    if (claude.dismissDone(performance.now())) {
+      redrawClaude();
+      if (onBubble) return;
+    }
     if (statsSignVisible && onStatsCard(point.x, point.y)) {
       // 点挂牌收起；想再看从菜单「今日统计牌」打开。
       setStatsSign(false);
@@ -1404,6 +1586,11 @@ async function startBearScene(
       detectedScene = payload;
       updateBackdrop();
     });
+    void petWindow.listen<ClaudeStatus>('claude-status', ({ payload }) => applyClaudeStatus(payload));
+    void petWindow.listen<ClaudeDone>('claude-done', ({ payload }) => notifyClaudeDone(payload));
+    void tauri!.core.invoke<ClaudeStatus>('get_claude_status').then(applyClaudeStatus, (error: unknown) => {
+      console.error('读取 Claude 状态失败', error);
+    });
     void petWindow.listen('pet-stats', () => setStatsSign(!statsSignVisible));
     void petWindow.listen<string>('pet-visit', ({ payload }) => requestVisit(isPrank(payload) ? payload : undefined));
     void petWindow.listen('pet-exit', () => {
@@ -1426,6 +1613,8 @@ async function startBearScene(
       stopCheekPinch(true);
       resetInput();
       projectionLayer.replaceChildren();
+    } else {
+      redrawClaude();
     }
     updateIdleScene();
   });

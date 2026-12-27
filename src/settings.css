@@ -185,6 +185,7 @@ h2 {
 }
 
 #macos-input-status,
+#claude-hooks-status,
 .field-note,
 #game-mode-active,
 #game-mode-status {
@@ -197,7 +198,7 @@ h2 {
 #game-mode-active { margin: 0; }
 #game-mode-status:empty { margin: 0; }
 
-#game-mode-dialog {
+dialog {
   box-sizing: border-box;
   width: min(360px, calc(100% - 32px));
   padding: 20px;
@@ -208,15 +209,15 @@ h2 {
   box-shadow: 0 8px 28px #432c2533;
 }
 
-#game-mode-dialog::backdrop { background: #432c2559; }
+dialog::backdrop { background: #432c2559; }
 
-#game-mode-dialog h2 {
+dialog h2 {
   color: inherit;
   font-size: 17px;
   text-wrap: balance;
 }
 
-#game-mode-dialog p { margin: 10px 0 18px; }
+dialog p { margin: 10px 0 18px; }
 
 .dialog-actions {
   display: flex;
@@ -224,7 +225,7 @@ h2 {
   gap: 8px;
 }
 
-.dialog-actions button[value="restart"] {
+.dialog-actions button:is([value="restart"], [value="confirm"]) {
   border-color: #70493d;
   background: #70493d;
   color: #fffaf7;

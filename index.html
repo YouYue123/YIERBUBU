@@ -85,6 +85,24 @@
             <option value="none">无</option>
           </select>
         </label>
+        <label class="projection-setting">Claude
+          <select id="claude-debug">
+            <option value="idle">空闲</option>
+            <option value="busy:thinking">思考</option>
+            <option value="busy:editing">写代码</option>
+            <option value="busy:command">跑命令</option>
+            <option value="busy:testing">跑测试</option>
+            <option value="busy:reading">读文件</option>
+            <option value="busy:web">查资料</option>
+            <option value="busy:team:3">叫帮手（3 个会话）</option>
+            <option value="attention:permission">等你确认</option>
+            <option value="attention:question:2">提问（2 个会话）</option>
+            <option value="attention:plan">看计划</option>
+            <option value="waiting">安静等待</option>
+            <option value="done">完成</option>
+            <option value="error">出错</option>
+          </select>
+        </label>
         <button type="button" id="stats-debug" class="projection-setting">今日统计</button>
         <label class="projection-setting">串门
           <select id="visit-debug">

@@ -11,7 +11,7 @@ use tauri::{
 };
 #[cfg(any(windows, target_os = "macos"))]
 use tauri::{
-    menu::{CheckMenuItemBuilder, Menu, MenuBuilder, SubmenuBuilder},
+    menu::{CheckMenuItemBuilder, Menu, MenuBuilder, MenuItemBuilder, SubmenuBuilder},
     tray::TrayIcon,
 };
 use tauri_plugin_autostart::ManagerExt;
@@ -599,6 +599,9 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     if let Err(error) = result {
         eprintln!("failed to restore pet position: {error}");
     }
+    if let Err(error) = crate::claude_bridge::start(app.handle()) {
+        eprintln!("failed to start Claude bridge: {error}");
+    }
     #[cfg(windows)]
     setup_tray(app, &tray)?;
     #[cfg(target_os = "macos")]
@@ -1000,6 +1003,13 @@ fn build_pet_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         .separator()
         .item(&scene_item(SceneChoice::Off, SceneChoice::Off.label())?);
     let scene_menu = scene_menu.build()?;
+    let (claude_enabled, claude_label) = crate::claude_bridge::menu_state(app);
+    let claude_toggle = CheckMenuItemBuilder::with_id("claude-enabled", "连接 Claude")
+        .checked(claude_enabled)
+        .build(app)?;
+    let claude_status = MenuItemBuilder::with_id("claude-status", claude_label)
+        .enabled(false)
+        .build(app)?;
     MenuBuilder::new(app)
         .text("settings", "设置…")
         .separator()
@@ -1008,6 +1018,9 @@ fn build_pet_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         .item(&visit_menu)
         .separator()
         .item(&scene_menu)
+        .separator()
+        .item(&claude_toggle)
+        .item(&claude_status)
         .separator()
         .text("visibility", if visible { "隐藏桌宠" } else { "显示桌宠" })
         .text("pause-input", if paused { "恢复键鼠响应" } else { "暂停键鼠响应" })
@@ -1036,6 +1049,7 @@ fn menu_action(app: &AppHandle, id: &str) -> Option<MenuAction> {
         "click-through" => MenuAction::EnablePassThrough,
         "reset-position" => MenuAction::Reset,
         "stats" => MenuAction::Stats,
+        "claude-enabled" => MenuAction::ToggleClaude,
         "quit" => MenuAction::Quit,
         _ if id.starts_with(VISIT_ITEM_PREFIX) => {
             let name = &id[VISIT_ITEM_PREFIX.len()..];
@@ -1091,6 +1105,7 @@ pub enum MenuAction {
     Stats,
     /// 另一位角色来捣乱；参数是捣乱方式（或 "random"）。
     Visit(&'static str),
+    ToggleClaude,
     Quit,
     PlayIdle(IdleKind),
 }
@@ -1164,6 +1179,14 @@ pub fn run_menu_action(app: &AppHandle, action: MenuAction) -> Result<(), String
                     set_visible(&window, &desktop, true)?;
                 }
                 window.emit("pet-visit", prank)?;
+            }
+            MenuAction::ToggleClaude => {
+                let (enabled, _) = crate::claude_bridge::menu_state(app);
+                if let Err(error) = crate::claude_bridge::set_enabled(app, !enabled) {
+                    eprintln!("切换 Claude 联动失败: {error}");
+                    // 失败时重建菜单，让勾选状态回到实际值。
+                    refresh_tray_menu(app)?;
+                }
             }
             MenuAction::PlayIdle(kind) => {
                 // Only show a hidden pet: showing a visible one would steal focus on macOS.

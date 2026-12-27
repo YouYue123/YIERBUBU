@@ -15,6 +15,7 @@ import { drawCookieOverlay } from './cookie';
 import { drawDrumstickOverlay } from './drumstick';
 import { drawNoodleCupAndArms, drawNoodleEye, drawNoodleTorso } from './noodle';
 import { drawNosePickEye, drawNosePickMouth, drawNosePickPaw } from './nosePick';
+import { drawGlasses, drawWorkEye, type WorkFace } from './claudeWork';
 
 export const scene = { width: 600, height: 500 };
 
@@ -504,7 +505,7 @@ function drawHead(
   ctx: CanvasRenderingContext2D, left: PawPose, right: PawPose | null,
   bothExtended: number, neckLift: number, character: Character, facing: Facing, rub: HeadRubMotion,
   sweat: SweatMotion | null, bodyPaths: readonly Path2D[] | undefined, gather = 0, align = 0,
-  deskIdle?: BearIdlePose | null, gazeOffset?: Point,
+  deskIdle?: BearIdlePose | null, gazeOffset?: Point, work?: WorkFace | null,
 ): HeadRenderResult {
   const rightReach = right?.reach ?? 0;
   const rightTurn = rightReach * (right?.headTurn ?? 0);
@@ -537,10 +538,10 @@ function drawHead(
   const sleep = deskIdle?.kind === 'sleep' ? deskIdle.pose : null;
   const whistle = deskIdle?.kind === 'whistle' ? deskIdle.pose : null;
   const nosePick = deskIdle?.kind === 'nosePick' && deskIdle.pose.expression > 0.003 ? deskIdle.pose : null;
-  const idleDx = phone ? phone.hunch * 1.4 + phone.headExtraX : tea ? tea.headDx : boba ? boba.headDx : sleep ? sleep.headDx : 0;
+  const idleDx = phone ? phone.hunch * 1.4 + phone.headExtraX : tea ? tea.headDx : boba ? boba.headDx : sleep ? sleep.headDx : work?.dx ?? 0;
   const idleDy = phone ? phone.hunch * 10.2 + phone.headExtraY : tea ? tea.headDy : boba ? boba.headDy
-    : eatPose ? eatPose.headNod * 1.2 : sleep ? sleep.headDy : whistle?.headRise ?? 0;
-  const idleRot = phone ? phone.hunch * 0.02 + phone.headExtraRot : tea ? tea.headRot : boba ? boba.headRot : sleep ? sleep.headRot : 0;
+    : eatPose ? eatPose.headNod * 1.2 : sleep ? sleep.headDy : whistle?.headRise ?? work?.dy ?? 0;
+  const idleRot = phone ? phone.hunch * 0.02 + phone.headExtraRot : tea ? tea.headRot : boba ? boba.headRot : sleep ? sleep.headRot : work?.rot ?? 0;
   const idleScaleX = phone ? 1 - phone.headSquash : boba ? boba.headSquashX : cola ? 1 - 0.008 * cola.suck : sleep ? sleep.headSquashX : 1;
   const idleScaleY = phone ? 1 + phone.headSquash : boba ? boba.headSquashY : sleep ? sleep.headSquashY : 1;
 
@@ -641,8 +642,8 @@ function drawHead(
     ctx.globalAlpha *= 1 - rub.amount;
     const baseGazeX = centered ? 11 : -2 * leftTurn - 0.7 * left.mouseReach + 1.2 * rightTurn;
     const baseGazeY = 2.5 * dip + (lookingDown ? 6 : 0);
-    const gazeX = baseGazeX + (phone?.gazeX ?? 0) + (gazeOffset?.x ?? 0);
-    const gazeY = baseGazeY + (phone?.gazeY ?? sleep?.gazeY ?? 0) + (gazeOffset?.y ?? 0);
+    const gazeX = baseGazeX + (phone?.gazeX ?? 0) + (gazeOffset?.x ?? 0) + (work?.gazeX ?? 0);
+    const gazeY = baseGazeY + (phone?.gazeY ?? sleep?.gazeY ?? 0) + (gazeOffset?.y ?? 0) + (work?.gazeY ?? 0);
     ctx.translate(mix(gazeX, mirrored ? 20 : 4, gather) - 7 * align, mix(gazeY, -7, gather) - align);
     if (gather > 0) {
       ctx.translate(111, 109);
@@ -671,6 +672,11 @@ function drawHead(
     } else if (eatPose) {
       drawNoodleEye(ctx, 84.5, centered ? 109 : 108.5, eatPose.blink);
       drawNoodleEye(ctx, 137.5, centered ? 109 : 109.5, eatPose.blink);
+    } else if (work) {
+      drawGlasses(ctx, 'lens', work, 84.5, 137.5, 109);
+      drawWorkEye(ctx, 84.5, centered ? 109 : 108.5, centered ? 7 : 6.9, 7.2, work);
+      drawWorkEye(ctx, 137.5, centered ? 109 : 109.5, centered ? 7 : 7.1, 7.2, work);
+      drawGlasses(ctx, 'frame', work, 84.5, 137.5, 109);
     } else {
       oval(ctx, 84.5, centered ? 109 : 108.5, centered ? 7 : 6.9, 7.2);
       oval(ctx, 137.5, centered ? 109 : 109.5, centered ? 7 : 7.1, 7.2);
@@ -1026,9 +1032,10 @@ export function drawBearScene(
   ctx: CanvasRenderingContext2D, leftMotion: PawMotion | null, rightMotion: PawMotion | null,
   workstation: Workstation, character: Character, facing: Facing, rub: HeadRubMotion,
   sweat: SweatMotion | null, chair?: ChairMotion, workstationOpacity = 1, deskIdle?: BearIdlePose | null,
-  characterOnly = false, gazeOffset?: Point,
+  characterOnly = false, gazeOffset?: Point, workFace?: WorkFace | null,
 ): HeadHitArea {
   const { mouse } = workstation;
+  const work = deskIdle || chair ? null : workFace;
   const seatBlend = chair?.seatBlend ?? 0;
   const phone = deskIdle?.kind === 'phone' ? deskIdle.pose : null;
   const tea = deskIdle?.kind === 'tea' ? deskIdle.pose : null;
@@ -1179,7 +1186,7 @@ export function drawBearScene(
     }
     const idleCollarLift = sleep ? Math.min(0, sleep.headDy) * 0.65
       : tea ? Math.min(0, tea.headDy) * 0.65
-      : boba ? Math.min(0, boba.headDy) * 0.55 : 0;
+      : boba ? Math.min(0, boba.headDy) * 0.55 : Math.min(0, work?.dy ?? 0) * 0.65;
     ctx.translate(rub.x * 0.065 + torsoDx, -neckLift + Math.min(0, rub.y * 0.075) + torsoDy + idleCollarLift);
     ctx.fill(collar);
     ctx.restore();
@@ -1216,7 +1223,7 @@ export function drawBearScene(
     ctx.restore();
   }
   const head = drawHead(ctx, left, right, bothExtended, neckLift, character, headFacing, rub, sweat, bodyPaths,
-    chair?.swivel ?? 0, chair?.headAlign, deskIdle, gazeOffset);
+    chair?.swivel ?? 0, chair?.headAlign, deskIdle, gazeOffset, work);
   ctx.restore();
   if (nosePick) {
     ctx.save();
