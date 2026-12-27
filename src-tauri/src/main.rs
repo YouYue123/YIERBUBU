@@ -4,6 +4,7 @@ use tauri::Manager;
 
 mod claude_bridge;
 mod desktop;
+mod lan;
 mod location;
 #[cfg(target_os = "macos")]
 mod dock_menu;
@@ -41,6 +42,15 @@ fn main() {
             claude_bridge::get_claude_bridge,
             claude_bridge::set_claude_enabled,
             claude_bridge::set_claude_hooks,
+            lan::get_lan_status,
+            lan::host_lan_pairing,
+            lan::join_lan_pairing,
+            lan::cancel_lan_pairing,
+            lan::unpair_lan,
+            lan::set_lan_quiet,
+            lan::send_lan_rub,
+            lan::send_lan_note,
+            lan::close_lan_note,
             #[cfg(windows)]
             game_mode::restart_in_game_mode,
             #[cfg(target_os = "macos")]

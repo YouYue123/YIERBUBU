@@ -16,6 +16,8 @@ use tauri::{
 };
 use tauri_plugin_autostart::ManagerExt;
 
+#[cfg(any(windows, target_os = "macos"))]
+use crate::lan::{Action, Prank};
 #[cfg(target_os = "macos")]
 use crate::pet_input::macos::{self, InputStatus};
 
@@ -24,7 +26,7 @@ const OPACITY_RANGE: std::ops::RangeInclusive<u16> = 10..=100;
 #[cfg(target_os = "macos")]
 const MACOS_SETTINGS_HEIGHT: f64 = 800.0;
 
-#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 pub enum Character {
     #[default]
     一二,
@@ -260,6 +262,16 @@ impl Desktop {
         )
     }
 
+    /// 双人互动要告诉对方的：当班的是谁，桌宠是不是藏起来了。
+    pub fn lan_presence(&self) -> (Character, bool) {
+        let character = self.file.lock().unwrap().saved.preferences.character;
+        #[cfg(any(windows, target_os = "macos"))]
+        let hidden = !self.visible.load(Ordering::Relaxed);
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let hidden = false;
+        (character, hidden)
+    }
+
     #[cfg(any(windows, target_os = "macos"))]
     pub fn input_enabled(&self) -> bool {
         self.visible.load(Ordering::Relaxed)
@@ -448,16 +460,21 @@ pub fn set_pet_preference(
 
 #[tauri::command]
 pub async fn open_pet_settings(app: AppHandle) -> Result<(), String> {
-    async_runtime::spawn_blocking(move || show_settings(&app))
+    open_panel(app, "settings").await
+}
+
+async fn open_panel(app: AppHandle, label: &'static str) -> Result<(), String> {
+    async_runtime::spawn_blocking(move || show_panel(&app, label))
         .await
         .map_err(|error| error.to_string())?
         .map_err(|error| error.to_string())
 }
 
-fn show_settings(app: &AppHandle) -> tauri::Result<()> {
+/// 打开设置或写便利贴的窗口；已经开着就带到最前面。
+fn show_panel(app: &AppHandle, label: &str) -> tauri::Result<()> {
     let desktop = app.state::<Desktop>();
     let _opening = desktop.settings_window.lock().unwrap();
-    if let Some(window) = app.get_webview_window("settings") {
+    if let Some(window) = app.get_webview_window(label) {
         window.unminimize()?;
         window.show()?;
         return window.set_focus();
@@ -468,11 +485,15 @@ fn show_settings(app: &AppHandle) -> tauri::Result<()> {
         .app
         .windows
         .iter()
-        .find(|window| window.label == "settings")
-        .expect("desktop settings window is configured");
+        .find(|window| window.label == label)
+        .expect("desktop panel window is configured");
     let builder = WebviewWindowBuilder::from_config(app, config)?;
     #[cfg(target_os = "macos")]
-    let builder = builder.inner_size(config.width, MACOS_SETTINGS_HEIGHT);
+    let builder = if label == "settings" {
+        builder.inner_size(config.width, MACOS_SETTINGS_HEIGHT)
+    } else {
+        builder
+    };
     #[cfg(windows)]
     let builder = {
         let tray = app
@@ -601,6 +622,9 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     }
     if let Err(error) = crate::claude_bridge::start(app.handle()) {
         eprintln!("failed to start Claude bridge: {error}");
+    }
+    if let Err(error) = crate::lan::start(app.handle()) {
+        eprintln!("failed to start LAN play: {error}");
     }
     #[cfg(windows)]
     setup_tray(app, &tray)?;
@@ -938,6 +962,16 @@ const VISIT_PRANKS: [(&str, &str); 4] = [
     ("lights", "关灯"),
 ];
 
+/// 双人互动子菜单。配对后才有；id 后缀对应要发给对方的捣乱。
+#[cfg(any(windows, target_os = "macos"))]
+const LAN_ITEM_PREFIX: &str = "lan:";
+#[cfg(any(windows, target_os = "macos"))]
+const LAN_PRANKS: [(&str, &str, Prank); 3] = [
+    ("bonk", "扔纸团", Prank::Bonk),
+    ("note", "贴鬼脸便利贴", Prank::Note),
+    ("lights", "关 TA 的灯", Prank::Lights),
+];
+
 /// Builds the pet menu from the current state. The tray and the right-click popup both use it.
 #[cfg(any(windows, target_os = "macos"))]
 fn build_pet_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
@@ -955,6 +989,18 @@ fn build_pet_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         }
     }
     let visit_menu = visit_menu.build()?;
+    let (lan_paired, lan_online, lan_quiet) = crate::lan::menu(app);
+    let mut lan_menu = SubmenuBuilder::new(app, if lan_online { "去找 TA" } else { "去找 TA（不在线）" })
+        .item(&MenuItemBuilder::with_id("lan-write", "写便利贴…").enabled(lan_online).build(app)?)
+        .separator();
+    for (id, label, _) in LAN_PRANKS {
+        let item = MenuItemBuilder::with_id(format!("{LAN_ITEM_PREFIX}{id}"), label);
+        lan_menu = lan_menu.item(&item.enabled(lan_online).build(app)?);
+    }
+    let lan_menu = lan_menu
+        .separator()
+        .item(&CheckMenuItemBuilder::with_id("lan-quiet", "勿扰").checked(lan_quiet).build(app)?)
+        .build()?;
     let item_id = |kind: IdleKind| format!("{IDLE_ITEM_PREFIX}{}", kind.name());
     let mut idle_menu = SubmenuBuilder::new(app, "待机动作");
     for kind in IdleKind::SNACKS {
@@ -1010,12 +1056,18 @@ fn build_pet_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let claude_status = MenuItemBuilder::with_id("claude-status", claude_label)
         .enabled(false)
         .build(app)?;
-    MenuBuilder::new(app)
+    let menu = MenuBuilder::new(app)
         .text("settings", "设置…")
         .separator()
         .item(&idle_menu)
         .text("stats", "今日统计牌")
-        .item(&visit_menu)
+        .item(&visit_menu);
+    let menu = if lan_paired {
+        menu.item(&lan_menu)
+    } else {
+        menu.text("lan-pair", "和 TA 配对…")
+    };
+    menu
         .separator()
         .item(&scene_menu)
         .separator()
@@ -1038,7 +1090,10 @@ fn build_pet_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 fn menu_action(app: &AppHandle, id: &str) -> Option<MenuAction> {
     let desktop = app.state::<Desktop>();
     Some(match id {
-        "settings" => MenuAction::Settings,
+        // 配对在设置页里做。
+        "settings" | "lan-pair" => MenuAction::Settings,
+        "lan-write" => MenuAction::WriteNote,
+        "lan-quiet" => MenuAction::ToggleQuiet,
         "visibility" if desktop.visible.load(Ordering::Relaxed) => MenuAction::Hide,
         "visibility" => MenuAction::Show,
         "pause-input" if desktop.paused.load(Ordering::Relaxed) => MenuAction::Resume,
@@ -1054,6 +1109,10 @@ fn menu_action(app: &AppHandle, id: &str) -> Option<MenuAction> {
         _ if id.starts_with(VISIT_ITEM_PREFIX) => {
             let name = &id[VISIT_ITEM_PREFIX.len()..];
             MenuAction::Visit(VISIT_PRANKS.into_iter().find(|(prank, _)| *prank == name)?.0)
+        }
+        _ if id.starts_with(LAN_ITEM_PREFIX) => {
+            let name = &id[LAN_ITEM_PREFIX.len()..];
+            MenuAction::LanPrank(LAN_PRANKS.into_iter().find(|(prank, ..)| *prank == name)?.2)
         }
         _ if id.starts_with(SCENE_ITEM_PREFIX) => {
             let name = &id[SCENE_ITEM_PREFIX.len()..];
@@ -1106,6 +1165,11 @@ pub enum MenuAction {
     /// 另一位角色来捣乱；参数是捣乱方式（或 "random"）。
     Visit(&'static str),
     ToggleClaude,
+    /// 打开写便利贴的小窗口。
+    WriteNote,
+    /// 去配对的那台电脑上捣乱。
+    LanPrank(Prank),
+    ToggleQuiet,
     Quit,
     PlayIdle(IdleKind),
 }
@@ -1187,6 +1251,20 @@ pub fn run_menu_action(app: &AppHandle, action: MenuAction) -> Result<(), String
                     // 失败时重建菜单，让勾选状态回到实际值。
                     refresh_tray_menu(app)?;
                 }
+            }
+            MenuAction::WriteNote => {
+                let app = app.clone();
+                async_runtime::spawn(async move {
+                    if let Err(error) = open_panel(app, "note").await {
+                        eprintln!("打开便利贴失败: {error}");
+                    }
+                });
+            }
+            MenuAction::LanPrank(prank) => crate::lan::send(app, Action::Prank { prank }),
+            MenuAction::ToggleQuiet => {
+                crate::lan::toggle_quiet(app);
+                // 状态没变时也重建一次，让勾选跟实际一致。
+                refresh_tray_menu(app)?;
             }
             MenuAction::PlayIdle(kind) => {
                 // Only show a hidden pet: showing a visible one would steal focus on macOS.

@@ -176,12 +176,55 @@ h2 {
 
 .switch-row button,
 .dialog-actions button {
+  flex: none;
   padding: 4px 10px;
   border: 1px solid #e3d4cd;
   border-radius: 7px;
   background: #f3e8e0;
   color: #432c25;
   font: inherit;
+}
+
+#lan input[type="text"] {
+  box-sizing: border-box;
+  width: 118px;
+  height: auto;
+  padding: 4px 8px;
+  border: 1px solid #e3d4cd;
+  border-radius: 7px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+.lan-join {
+  display: flex;
+  gap: 6px;
+}
+
+#lan details {
+  padding-bottom: 8px;
+  color: #725347;
+  font-size: 13px;
+}
+
+#lan-code-shown {
+  margin: 12px 0 2px;
+  font-size: 38px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.08em;
+  text-align: center;
+  user-select: text;
+}
+
+#lan-code-shown:empty { display: none; }
+
+#lan-notice {
+  margin: 0 0 8px;
+  color: #9c322e;
+  font-size: 13px;
 }
 
 #macos-input-status,

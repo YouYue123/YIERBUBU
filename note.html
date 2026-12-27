@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>给 TA 贴张便利贴</title>
+  </head>
+  <body>
+    <main>
+      <form id="note-form">
+        <label for="note-text" class="visually-hidden">写给 TA 的话</label>
+        <textarea id="note-text" rows="3" placeholder="写点什么…" autofocus></textarea>
+        <div class="presets" role="group" aria-label="常用的话">
+          <button type="button">喝水</button>
+          <button type="button">吃饭啦</button>
+          <button type="button">抱抱</button>
+          <button type="button">想你了</button>
+          <button type="button">早点睡</button>
+        </div>
+        <div class="send-row">
+          <p id="note-status" role="status"></p>
+          <button type="submit" id="note-send">贴过去</button>
+        </div>
+      </form>
+    </main>
+    <script type="module" src="/src/note.ts"></script>
+  </body>
+</html>

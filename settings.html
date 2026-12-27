@@ -113,6 +113,45 @@
               <p id="macos-input-status" role="status"></p>
             </div>
           </section>
+          <section id="lan" aria-labelledby="lan-title">
+            <h2 id="lan-title">双人互动</h2>
+            <div id="lan-off">
+              <div class="switch-row">
+                <span>让 TA 来连我</span>
+                <button type="button" id="lan-host">生成配对码</button>
+              </div>
+              <div class="switch-row">
+                <label for="lan-code">输入 TA 的配对码</label>
+                <span class="lan-join">
+                  <input type="text" id="lan-code" inputmode="numeric" autocomplete="off" maxlength="7" placeholder="6 位数字">
+                  <button type="button" id="lan-join">配对</button>
+                </span>
+              </div>
+              <details>
+                <summary>找不到对方？手动填 IP</summary>
+                <div class="switch-row">
+                  <label for="lan-address">TA 的 IP 地址</label>
+                  <input type="text" id="lan-address" autocomplete="off" placeholder="192.168.1.23">
+                </div>
+              </details>
+            </div>
+            <div id="lan-pairing" hidden>
+              <p id="lan-code-shown" aria-live="polite"></p>
+              <div class="switch-row">
+                <span id="lan-pairing-note"></span>
+                <button type="button" id="lan-cancel">取消</button>
+              </div>
+            </div>
+            <div id="lan-paired" hidden>
+              <div class="switch-row">
+                <span id="lan-peer"></span>
+                <button type="button" id="lan-unpair">解除配对…</button>
+              </div>
+              <label class="switch-row">勿扰（开会、共享屏幕时）<input type="checkbox" id="lan-quiet"></label>
+            </div>
+            <p id="lan-notice" role="status" hidden></p>
+            <p id="lan-help" class="field-note"></p>
+          </section>
           <section id="claude" aria-labelledby="claude-title">
             <h2 id="claude-title">Claude 联动</h2>
             <label class="switch-row">连接 Claude<input type="checkbox" id="claude-enabled"></label>
@@ -132,6 +171,16 @@
           <div class="dialog-actions">
             <button value="cancel" autofocus>取消</button>
             <button value="confirm" id="claude-hooks-confirm"></button>
+          </div>
+        </form>
+      </dialog>
+      <dialog id="lan-unpair-dialog" aria-labelledby="lan-unpair-title" aria-describedby="lan-unpair-description">
+        <form method="dialog">
+          <h2 id="lan-unpair-title">解除配对？</h2>
+          <p id="lan-unpair-description">解除后两边都收不到对方的动作。想重新配对时，对方也要在自己电脑上解除一次。</p>
+          <div class="dialog-actions">
+            <button value="cancel" autofocus>取消</button>
+            <button value="confirm">解除</button>
           </div>
         </form>
       </dialog>

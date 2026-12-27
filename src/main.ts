@@ -32,6 +32,7 @@ import { flushStats, recordKey, todayStats } from './stats';
 import { drawStatsCard, onStatsCard } from './statsCard';
 import { ClaudeOverlay, type ClaudeDone, type ClaudeStatus } from './claudeStatus';
 import { WorkActor, WorkRhythm, type WorkFace } from './claudeWork';
+import { LanOverlay, prankText, sentText, type LanIncoming, type LanSent } from './lanPlay';
 import { cutVisit, drawVisit, isPrank, otherCharacter, randomPrank, visitDuration, visitLabel, type Prank, type Visit } from './visit';
 
 const contactProgress = 0.75;
@@ -57,6 +58,9 @@ const claudeBreakEveryMs = 5 * 60_000;
 const claudeBreakQuietMs = 20_000;
 const claudeBreaks: readonly IdleKind[] = ['tea', 'boba', 'cola', 'cookie'];
 const claudeFrameMs = 33;
+// 双人互动：揉头时隔一会儿告诉对方一次；对方的捣乱最多排这么多个。
+const lanRubEveryMs = 1_200;
+const lanQueueMax = 3;
 
 type PetAction =
   | { kind: 'key' | 'backgroundKey'; code: string; down: boolean }
@@ -329,6 +333,21 @@ async function startBearScene(
       if (visitControl.value) requestVisit(isPrank(visitControl.value) ? visitControl.value : undefined);
       visitControl.value = '';
     });
+    // 浏览器预览连不了另一台电脑，用下拉框模拟对方发来的动作。
+    const lanControl = document.querySelector<HTMLSelectElement>('#lan-debug')!;
+    lanControl.addEventListener('change', () => {
+      const [kind, detail = ''] = lanControl.value.split(':');
+      const from = otherCharacter(character);
+      const now = performance.now();
+      if (kind === 'note') receiveLan({ kind, text: detail, from });
+      else if (kind === 'prank' && isPrank(detail)) receiveLan({ kind, prank: detail, from });
+      else if (kind === 'rub') receiveLan({ kind, from });
+      else if (kind === 'cuddle') {
+        receiveLan({ kind: 'rub', from });
+        lan.tryCuddle(character, now);
+      } else if (kind === 'sent') showLanSent({ kind: 'prank', prank: 'bonk', outcome: detail as LanSent['outcome'] });
+      lanControl.value = '';
+    });
     // 浏览器预览没有 Claude 钩子，用下拉框模拟各种状态。
     const claudeControl = document.querySelector<HTMLSelectElement>('#claude-debug')!;
     claudeControl.addEventListener('change', () => {
@@ -397,6 +416,11 @@ async function startBearScene(
   let statsSignVisible = localStorage.getItem(statsSignKey) === 'on';
   // 另一位角色来串门表演；期间画面上只有一个角色。
   let visit: Visit | null = null;
+  const lan = new LanOverlay();
+  const lanQueue: Exclude<LanIncoming, { kind: 'rub' }>[] = [];
+  let lanQueueTimer: number | undefined;
+  let lanRedrawTimer: number | undefined;
+  let lanRubTimer: number | undefined;
   const claude = new ClaudeOverlay();
   const claudeActor = new WorkActor();
   const claudeRhythm = new WorkRhythm();
@@ -580,6 +604,7 @@ async function startBearScene(
       ctx.globalAlpha = 1;
       ctx.globalCompositeOperation = 'source-over';
       const now = performance.now();
+      lan.draw(ctx, now, reducedMotion.matches);
       if (statsSignVisible) drawStatsCard(ctx, todayStats().keys);
       claude.lowered = statsSignVisible;
       claude.draw(ctx, now, reducedMotion.matches, character);
@@ -810,8 +835,11 @@ async function startBearScene(
     return localStorage.getItem(visitsKey) !== 'off' && !reducedMotion.matches;
   }
 
-  function startVisit(now: number, prank: Prank = randomPrank()): void {
-    visit = { host: character, guest: otherCharacter(character), prank, startedAt: now };
+  function startVisit(now: number, prank: Prank = randomPrank(), remote?: { guest: Character; text?: string }): void {
+    visit = {
+      host: character, guest: remote?.guest ?? otherCharacter(character), prank, startedAt: now,
+      remote: remote !== undefined, text: remote?.text,
+    };
     projectionLayer.replaceChildren();
     updateSceneLabel();
     status.textContent = visitLabel(visit);
@@ -821,6 +849,7 @@ async function startBearScene(
   function endVisit(now: number): void {
     if (!visit) return;
     const text = visitLabel(visit);
+    if (visit.text) lan.pin(visit.text);
     visit = null;
     lastShortIdleEndedAt = now;
     if (status.textContent === text) status.textContent = '';
@@ -829,8 +858,8 @@ async function startBearScene(
   }
 
   // 菜单「叫…来串门」里选的捣乱方式；不指定就随便挑。
-  function requestVisit(prank?: Prank): void {
-    if (visit || exitStartedAt !== null || characterSwitch || selectedCharacter !== character || reducedMotion.matches) return;
+  function requestVisit(prank?: Prank, remote?: { guest: Character; text?: string }): boolean {
+    if (visit || exitStartedAt !== null || characterSwitch || selectedCharacter !== character || reducedMotion.matches) return false;
     const now = performance.now();
     endEntrance(now);
     stopHeadRub();
@@ -842,7 +871,68 @@ async function startBearScene(
     activeIdle = null;
     idleExit = null;
     lastActivityAt = now;
-    startVisit(now, prank);
+    startVisit(now, prank, remote);
+    return true;
+  }
+
+  /** 配对的另一台电脑发来的动作。 */
+  function receiveLan(incoming: LanIncoming): void {
+    if (exitStartedAt !== null) return;
+    const now = performance.now();
+    if (incoming.kind === 'rub') {
+      lan.peerRubbed(incoming.from, now);
+      if (headRubGesture) lan.tryCuddle(character, now);
+    } else if (document.hidden || reducedMotion.matches || lanQueue.length >= lanQueueMax) {
+      // 演不了就直接给结果；写了字的便利贴一定要留下。
+      if (incoming.kind === 'note') {
+        lan.pin(incoming.text);
+        status.textContent = `${incoming.from}贴来便利贴：${incoming.text}`;
+      } else if (reducedMotion.matches) lan.say(prankText(incoming.prank), now);
+    } else {
+      lanQueue.push(incoming);
+      playLanQueue();
+    }
+    redrawLan();
+  }
+
+  // 正在换角色或已经有人在捣乱时，等一会儿再演下一个。
+  function playLanQueue(): void {
+    window.clearTimeout(lanQueueTimer);
+    lanQueueTimer = undefined;
+    const next = lanQueue[0];
+    if (!next || exitStartedAt !== null) return;
+    if (document.hidden || reducedMotion.matches) {
+      for (const waiting of lanQueue.splice(0)) if (waiting.kind === 'note') lan.pin(waiting.text);
+      redrawLan();
+      return;
+    }
+    const remote = { guest: next.from, text: next.kind === 'note' ? next.text : undefined };
+    if (requestVisit(next.kind === 'note' ? 'note' : next.prank, remote)) lanQueue.shift();
+    if (lanQueue.length > 0) lanQueueTimer = window.setTimeout(playLanQueue, 400);
+  }
+
+  function showLanSent(sent: LanSent): void {
+    const text = sentText(sent);
+    lan.say(text, performance.now());
+    status.textContent = text;
+    redrawLan();
+  }
+
+  function redrawLan(): void {
+    if (!reducedMotion.matches) {
+      scheduleMotion();
+      return;
+    }
+    // 减少动态效果时不跑逐帧动画，到期时重绘一次收掉。
+    render();
+    window.clearTimeout(lanRedrawTimer);
+    lanRedrawTimer = window.setTimeout(render, 4_000);
+  }
+
+  function sendLanRub(): void {
+    lanRubTimer = window.setTimeout(sendLanRub, lanRubEveryMs);
+    void tauri?.core.invoke('send_lan_rub').catch((error: unknown) => console.error('发送爱心失败', error));
+    if (lan.tryCuddle(character, performance.now())) redrawLan();
   }
 
   function playIdle(kind: IdleKind): void {
@@ -996,7 +1086,7 @@ async function startBearScene(
     }
 
     const handsMoving = updateScene(seconds);
-    if (keysMoving || handsMoving || sweat || idleExit || isIdleEntering(time) || pendingIdle || characterSwitch || visit || entranceStartedAt !== null || (exitStartedAt !== null && performance.now() - exitStartedAt < exitMs)) {
+    if (keysMoving || handsMoving || sweat || idleExit || isIdleEntering(time) || pendingIdle || characterSwitch || visit || (!document.hidden && lan.animating(time)) || entranceStartedAt !== null || (exitStartedAt !== null && performance.now() - exitStartedAt < exitMs)) {
       frameId = requestAnimationFrame(animate);
     }
     else {
@@ -1387,6 +1477,8 @@ async function startBearScene(
     if (!headRubGesture) return false;
     const { pointerId } = headRubGesture;
     headRubGesture = null;
+    window.clearTimeout(lanRubTimer);
+    lanRubTimer = undefined;
     if (canvas.hasPointerCapture(pointerId)) canvas.releasePointerCapture(pointerId);
     canvas.classList.remove('head-rubbing');
     status.textContent = '';
@@ -1438,6 +1530,11 @@ async function startBearScene(
 
   canvas.addEventListener('pointerdown', (event) => {
     if (event.button !== 0 || (event.ctrlKey && navigator.platform.startsWith('Mac')) || exitStartedAt !== null) return;
+    const pressed = scenePoint(event);
+    if (!visit && entranceStartedAt === null && lan.peel(pressed.x, pressed.y)) {
+      render();
+      return;
+    }
     if (!inputEnabled) {
       if (event.isPrimary) void petWindow?.startDragging();
       return;
@@ -1475,6 +1572,9 @@ async function startBearScene(
         canvas.classList.remove('head-rub-hover');
         canvas.classList.add('head-rubbing');
         status.textContent = `正在揉${character}的头`;
+        // 只是轻轻点一下不算揉。
+        window.clearTimeout(lanRubTimer);
+        lanRubTimer = window.setTimeout(sendLanRub, 400);
         scheduleMotion();
       } else if (petWindow && event.isPrimary) void petWindow.startDragging();
       return;
@@ -1593,6 +1693,8 @@ async function startBearScene(
     });
     void petWindow.listen('pet-stats', () => setStatsSign(!statsSignVisible));
     void petWindow.listen<string>('pet-visit', ({ payload }) => requestVisit(isPrank(payload) ? payload : undefined));
+    void petWindow.listen<LanIncoming>('lan-incoming', ({ payload }) => receiveLan(payload));
+    void petWindow.listen<LanSent>('lan-sent', ({ payload }) => showLanSent(payload));
     void petWindow.listen('pet-exit', () => {
       if (exitStartedAt !== null) return;
       endEntrance();

@@ -1,5 +1,6 @@
 import { drawBearScene, ink, type Character, type HeadRubMotion, type Workstation } from './bearScene';
-import { bell, clamp, easeInCubic, easeOutCubic, smoothStep } from './drawUtils';
+import { bell, clamp, easeInCubic, easeInOutCubic, easeOutCubic, mix, smoothStep } from './drawUtils';
+import { drawTextNote, pinnedPose } from './stickyNote';
 
 // 串门捣乱：另一位始终躲在画面外，只听得见「嘿嘿」，捣乱全靠道具。
 // 桌宠照常坐着挨捣乱，最后气鼓鼓地「哼」一声。
@@ -14,9 +15,14 @@ export interface Visit {
   startedAt: number;
   // 敲键打断时把捣乱截短到这一刻，直接进入「哼」。
   cutAt?: number;
+  /** 真的由配对的另一台电脑发来：就算正在敲键，也至少演到砸中、贴上那一下。 */
+  remote?: boolean;
+  /** 对方写在便利贴上的字。 */
+  text?: string;
 }
 
 const reactionMs = 1_800;
+const remoteMinMs = 1_600;
 const prankMs: Record<Prank, number> = { bonk: 2_600, note: 3_200, lights: 3_000 };
 const noRub = { x: 0, y: 0, amount: 0 };
 
@@ -43,10 +49,11 @@ export function visitDuration(visit: Visit): number {
 
 // 把捣乱截到当前进度；已经在「哼」阶段就不变。
 export function cutVisit(visit: Visit, elapsedMs: number): void {
-  if (elapsedMs < prankLength(visit)) visit.cutAt = Math.max(0, elapsedMs);
+  if (elapsedMs < prankLength(visit)) visit.cutAt = Math.max(visit.remote ? remoteMinMs : 0, elapsedMs);
 }
 
 export function visitLabel(visit: Visit): string {
+  if (visit.text) return `${visit.guest}给${visit.host}贴了便利贴：${visit.text}`;
   const action = { bonk: '朝{host}扔纸团', note: '往{host}脸上贴便利贴', lights: '把{host}的灯关了' }[visit.prank];
   return `${visit.guest}${action.replace('{host}', visit.host)}`;
 }
@@ -58,15 +65,18 @@ export function drawVisit(ctx: CanvasRenderingContext2D, visit: Visit, elapsedMs
   const done = t >= length;
 
   if (visit.prank === 'bonk') drawBonk(ctx, visit.host, p, done, workstation);
-  else if (visit.prank === 'note') drawNote(ctx, visit.host, p, done, t - length, workstation);
+  else if (visit.prank === 'note') drawNote(ctx, visit.host, p, done, t - length, workstation, visit.text);
   else drawLights(ctx, visit.host, p, done, workstation);
 
   // 躲在左边画面外偷笑。
   const giggleAt = { bonk: 900, note: 900, lights: 500 }[visit.prank];
-  const giggle = done ? bell(t, length - 400, length, length + 700) : bell(t, giggleAt, giggleAt + 250, length + 600);
+  // 写了字的便利贴之后要贴到窗户上，气泡早点收，别挡着字。
+  const giggle = visit.text ? bell(t, giggleAt, giggleAt + 250, giggleAt + 1_200) : done ? bell(t, length - 400, length, length + 700) : bell(t, giggleAt, giggleAt + 250, length + 600);
   if (giggle > 0) drawBubble(ctx, '嘿嘿～', giggle, 24, 70, 'left');
   const huff = bell(t, length + 150, length + 450, length + reactionMs);
-  if (huff > 0) {
+  if (huff > 0 && visit.text) {
+    drawBubble(ctx, '收到～', huff, 470, 128, 'left');
+  } else if (huff > 0) {
     drawBubble(ctx, '哼！', huff, 470, 128, 'left');
     drawAngerMark(ctx, 432, 96, huff, t);
   }
@@ -180,6 +190,7 @@ const shakeStart = 1_700;
 
 function drawNote(
   ctx: CanvasRenderingContext2D, host: Character, p: number, done: boolean, after: number, workstation: Workstation,
+  text?: string,
 ): void {
   const slap = bell(p, noteStickMs - 30, noteStickMs + 60, noteStickMs + 500);
   const shakeU = clamp((p - shakeStart) / 900);
@@ -201,6 +212,15 @@ function drawNote(
     const fallElapsed = done && p < fallStart ? after : p >= fallStart ? p - fallStart + (done ? after : 0) : null;
     if (fallElapsed === null) {
       note = { x: noteSpot.x + rub.x * 0.6, y: noteSpot.y, angle: -0.12 + rub.x * 0.004, alpha: 1 };
+    } else if (text) {
+      // 写了字的不扔掉，揭下来贴到窗户上。
+      const u = easeInOutCubic(clamp(fallElapsed / 800));
+      note = {
+        x: mix(noteSpot.x, pinnedPose.x, u),
+        y: mix(noteSpot.y, pinnedPose.y, u) - 50 * Math.sin(u * Math.PI),
+        angle: mix(-0.12, pinnedPose.angle, u) + 0.3 * Math.sin(u * Math.PI),
+        alpha: 1,
+      };
     } else if (fallElapsed < 900) {
       const u = fallElapsed / 900;
       note = {
@@ -211,7 +231,8 @@ function drawNote(
       };
     }
   }
-  if (note) drawStickyNote(ctx, note);
+  if (note && text) drawTextNote(ctx, text, note);
+  else if (note) drawStickyNote(ctx, note);
   if (!done) {
     const pop = bell(p, noteStickMs, noteStickMs + 90, noteStickMs + 600);
     if (pop > 0) drawPopText(ctx, '啪', noteSpot.x - 70, noteSpot.y - 70, pop);

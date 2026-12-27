@@ -41,6 +41,17 @@ export interface ClaudeBridgeInfo {
   settingsPath?: string | null;
 }
 
+export interface LanInfo {
+  mode: 'off' | 'hosting' | 'joining' | 'paired';
+  code?: string | null;
+  peerName?: string | null;
+  peerCharacter?: Character | null;
+  online: boolean;
+  quiet: boolean;
+  notice?: string | null;
+  addresses: string[];
+}
+
 export type MacosInputStatus = 'running' | 'paused' | 'needsPermission' | 'unavailable' | 'unsupported';
 
 declare global {

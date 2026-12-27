@@ -1,7 +1,7 @@
 import './settings.css';
 import type { SceneChoice } from './scene';
 import { recentDays, statsStorageKey } from './stats';
-import { tauri, type ClaudeBridgeInfo, type MacosInputStatus, type PetPreferences, type PetSettings, type PreferenceChange } from './desktopApi';
+import { tauri, type ClaudeBridgeInfo, type LanInfo, type MacosInputStatus, type PetPreferences, type PetSettings, type PreferenceChange } from './desktopApi';
 
 const form = document.querySelector<HTMLFormElement>('#settings')!;
 const fields = document.querySelector<HTMLFieldSetElement>('#settings-fields')!;
@@ -359,3 +359,87 @@ window.addEventListener('focus', () => {
 });
 
 void loadClaude();
+
+// 双人互动：配对、在线状态和勿扰。配对进度在桌宠进程里，开着设置页时每秒看一次。
+const lanOff = document.querySelector<HTMLDivElement>('#lan-off')!;
+const lanPairing = document.querySelector<HTMLDivElement>('#lan-pairing')!;
+const lanPaired = document.querySelector<HTMLDivElement>('#lan-paired')!;
+const lanCode = document.querySelector<HTMLInputElement>('#lan-code')!;
+const lanAddress = document.querySelector<HTMLInputElement>('#lan-address')!;
+const lanCodeShown = document.querySelector<HTMLParagraphElement>('#lan-code-shown')!;
+const lanPairingNote = document.querySelector<HTMLSpanElement>('#lan-pairing-note')!;
+const lanPeer = document.querySelector<HTMLSpanElement>('#lan-peer')!;
+const lanQuiet = document.querySelector<HTMLInputElement>('#lan-quiet')!;
+const lanNotice = document.querySelector<HTMLParagraphElement>('#lan-notice')!;
+const lanHelp = document.querySelector<HTMLParagraphElement>('#lan-help')!;
+const lanUnpairDialog = document.querySelector<HTMLDialogElement>('#lan-unpair-dialog')!;
+const lanPollMs = 1_000;
+
+function setText(element: HTMLElement, text: string): void {
+  // 每秒刷新时文字没变就不动它，免得读屏软件反复念。
+  if (element.textContent !== text) element.textContent = text;
+}
+
+function displayLan(info: LanInfo): void {
+  lanOff.hidden = info.mode !== 'off';
+  lanPairing.hidden = info.mode !== 'hosting' && info.mode !== 'joining';
+  lanPaired.hidden = info.mode !== 'paired';
+  setText(lanCodeShown, info.code ? `${info.code.slice(0, 3)} ${info.code.slice(3)}` : '');
+  setText(lanPairingNote, info.mode === 'joining' ? '正在找 TA…' : '等 TA 输入，3 分钟内有效');
+  setText(lanPeer, `已和${info.peerName ? `「${info.peerName}」` : ' TA '}配对 · ${info.online ? '在线' : '不在线'}`);
+  lanQuiet.checked = info.quiet;
+  setText(lanNotice, info.notice ?? '');
+  lanNotice.hidden = !info.notice;
+  setText(lanHelp, info.mode === 'paired'
+    ? '右键桌宠选「去找 TA」去捣乱或写便利贴；揉自己的桌宠，对方那边会冒爱心，两边一起揉会「贴贴」。'
+    : info.mode === 'hosting'
+      ? `在另一台电脑的这个页面输入配对码。${info.addresses.length ? `本机 IP：${info.addresses.join('、')}` : ''}`
+      : '两台电脑连同一个 Wi-Fi 就能配对。内容加密后直接发给对方，不经过服务器，也不会发送你敲了什么键。');
+}
+
+async function lanCommand(command: string, args?: Record<string, unknown>): Promise<void> {
+  if (!tauri) return;
+  try {
+    await tauri.core.invoke(command, args);
+    status.hidden = true;
+  } catch (error) {
+    showError(typeof error === 'string' ? error : '双人互动设置失败。', error);
+  }
+  // 命令排队执行，稍等一下再看结果。
+  window.setTimeout(() => void loadLan(), 80);
+}
+
+async function loadLan(): Promise<void> {
+  if (!tauri) return;
+  try {
+    displayLan(await tauri.core.invoke<LanInfo>('get_lan_status'));
+  } catch (error) {
+    console.error('读取双人互动状态失败', error);
+  }
+}
+
+function joinLan(): void {
+  void lanCommand('join_lan_pairing', { code: lanCode.value, address: lanAddress.value });
+}
+
+document.querySelector('#lan-host')!.addEventListener('click', () => void lanCommand('host_lan_pairing'));
+document.querySelector('#lan-join')!.addEventListener('click', joinLan);
+document.querySelector('#lan-cancel')!.addEventListener('click', () => void lanCommand('cancel_lan_pairing'));
+document.querySelector('#lan-unpair')!.addEventListener('click', () => lanUnpairDialog.showModal());
+for (const input of [lanCode, lanAddress]) {
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') joinLan();
+  });
+}
+lanUnpairDialog.addEventListener('submit', (event) => {
+  if (event.submitter?.getAttribute('value') === 'confirm') void lanCommand('unpair_lan');
+});
+lanQuiet.addEventListener('change', () => void lanCommand('set_lan_quiet', { quiet: lanQuiet.checked }));
+
+void loadLan();
+window.setInterval(() => {
+  if (!document.hidden) void loadLan();
+}, lanPollMs);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) void loadLan();
+});

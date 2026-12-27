@@ -37,6 +37,20 @@
       "minHeight": 320,
       "center": true,
       "maximizable": false
+    }, {
+      "label": "note",
+      "title": "给 TA 贴张便利贴",
+      "url": "note.html",
+      "create": false,
+      "visible": false,
+      "focus": false,
+      "skipTaskbar": true,
+      "alwaysOnTop": true,
+      "width": 340,
+      "height": 330,
+      "resizable": false,
+      "center": true,
+      "maximizable": false
     }],
     "security": {
       "capabilities": [{
