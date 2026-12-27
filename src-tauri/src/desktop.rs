@@ -895,6 +895,37 @@ impl IdleKind {
 const IDLE_ITEM_PREFIX: &str = "idle:";
 #[cfg(any(windows, target_os = "macos"))]
 const SCENE_ITEM_PREFIX: &str = "scene:";
+/// 「窗外风景」菜单按国家分组，顺序与设置页的下拉列表一致。
+#[cfg(any(windows, target_os = "macos"))]
+const SCENE_COUNTRIES: [(&str, &[SceneChoice]); 10] = [
+    (
+        "中国",
+        &[
+            SceneChoice::Shanghai,
+            SceneChoice::Beijing,
+            SceneChoice::HongKong,
+            SceneChoice::Xian,
+            SceneChoice::Nanjing,
+            SceneChoice::Changbaishan,
+        ],
+    ),
+    (
+        "瑞士",
+        &[
+            SceneChoice::Geneva,
+            SceneChoice::Lucerne,
+            SceneChoice::Zermatt,
+        ],
+    ),
+    ("法国", &[SceneChoice::Paris]),
+    ("日本", &[SceneChoice::Tokyo]),
+    ("新加坡", &[SceneChoice::Singapore]),
+    ("马来西亚", &[SceneChoice::KualaLumpur]),
+    ("泰国", &[SceneChoice::Phuket]),
+    ("印度尼西亚", &[SceneChoice::Bali]),
+    ("澳大利亚", &[SceneChoice::Sydney]),
+    ("美国", &[SceneChoice::SanFrancisco]),
+];
 /// 串门子菜单：id 后缀与前端 `Prank` 一致，"random" 表示随便挑一个。
 const VISIT_ITEM_PREFIX: &str = "visit:";
 const VISIT_PRANKS: [(&str, &str); 4] = [
@@ -940,20 +971,34 @@ fn build_pet_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let paused = desktop.paused.load(Ordering::Relaxed);
     let click_through = desktop.click_through.load(Ordering::Relaxed);
     let current_scene = desktop.file.lock().unwrap().saved.preferences.scene;
-    let mut scene_menu = SubmenuBuilder::new(app, "窗外风景");
-    for choice in SceneChoice::ALL {
-        if choice == SceneChoice::Off {
-            scene_menu = scene_menu.separator();
-        }
-        let item = CheckMenuItemBuilder::with_id(format!("{SCENE_ITEM_PREFIX}{}", choice.id()), choice.label())
+    let scene_item = |choice: SceneChoice, label: &str| {
+        CheckMenuItemBuilder::with_id(format!("{SCENE_ITEM_PREFIX}{}", choice.id()), label)
             .checked(choice == current_scene)
-            .build(app)?;
-        scene_menu = scene_menu.item(&item);
-        // 地点多，按地区分段。
-        if matches!(choice, SceneChoice::Auto | SceneChoice::Changbaishan | SceneChoice::Sydney) {
-            scene_menu = scene_menu.separator();
+            .build(app)
+    };
+    let mut scene_menu = SubmenuBuilder::new(app, "窗外风景")
+        .item(&scene_item(SceneChoice::Auto, SceneChoice::Auto.label())?)
+        .separator();
+    for (country, places) in SCENE_COUNTRIES {
+        // 只有一个地点的国家直接列出来，不用多点一层。
+        if let [place] = *places {
+            let label = if country == place.label() {
+                country.to_string()
+            } else {
+                format!("{country} · {}", place.label())
+            };
+            scene_menu = scene_menu.item(&scene_item(place, &label)?);
+            continue;
         }
+        let mut country_menu = SubmenuBuilder::new(app, country);
+        for &place in places {
+            country_menu = country_menu.item(&scene_item(place, place.label())?);
+        }
+        scene_menu = scene_menu.item(&country_menu.build()?);
     }
+    scene_menu = scene_menu
+        .separator()
+        .item(&scene_item(SceneChoice::Off, SceneChoice::Off.label())?);
     let scene_menu = scene_menu.build()?;
     MenuBuilder::new(app)
         .text("settings", "设置…")
@@ -1149,4 +1194,22 @@ pub fn open_pet_menu(window: WebviewWindow) -> Result<(), String> {
 #[tauri::command]
 pub async fn open_pet_menu(app: AppHandle) -> Result<(), String> {
     open_pet_settings(app).await
+}
+
+#[cfg(all(test, any(windows, target_os = "macos")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_scene_is_listed_under_one_country() {
+        for choice in SceneChoice::ALL {
+            let listed = SCENE_COUNTRIES
+                .iter()
+                .flat_map(|(_, places)| places.iter())
+                .filter(|&&place| place == choice)
+                .count();
+            let expected = usize::from(!matches!(choice, SceneChoice::Auto | SceneChoice::Off));
+            assert_eq!(listed, expected, "{}", choice.id());
+        }
+    }
 }
