@@ -317,6 +317,53 @@ export function setHolidayHat(hat: HolidayHat | null): void {
   holidayHat = hat;
 }
 
+// 帽子按 bearScene 头部坐标绘制，crown 是坐姿时的头顶。
+const crown = { x: 121, y: 26 };
+// 各种帽子最高处（含描边）的 y，以及顶部向两侧伸出多宽：头歪着时翘起的一侧会更高。
+const hatTops: Record<HolidayHat, { y: number; reach: number }> = {
+  santa: { y: -2, reach: 30 }, party: { y: -3, reach: 6 }, cny: { y: -8, reach: 18 }, beanie: { y: -9, reach: 12 },
+  bunny: { y: -4, reach: 30 }, willow: { y: 22, reach: 48 }, rose: { y: 15, reach: 48 }, chrysanthemum: { y: 15, reach: 48 },
+};
+// 画面上沿在当前画布里的 y；先画到中间图层时由调用方换算。
+let hatCeiling = 0;
+export function setHatCeiling(y: number): void {
+  hatCeiling = y;
+}
+
+/** 头抬得太高时把帽子往下戴一点，免得顶出画面上沿被裁掉。 */
+function wearHolidayHat(ctx: CanvasRenderingContext2D): void {
+  if (!holidayHat) return;
+  const { b, d, f } = ctx.getTransform();
+  const top = hatTops[holidayHat];
+  const overflow = hatCeiling + 2 - (b * crown.x - Math.abs(b) * top.reach + d * top.y + f);
+  ctx.save();
+  if (overflow > 0) ctx.translate(0, Math.min(22, overflow / d));
+  drawHolidayHat(ctx, holidayHat);
+  ctx.restore();
+}
+
+/** 帽子戴在别的头部画法上的位置：头顶落点、头的倾角（弧度）和相对大小。 */
+export interface HatSeat {
+  x: number;
+  y: number;
+  tilt: number;
+  scale: number;
+  /** 所在画布已水平镜像，帽子要再翻回来。 */
+  mirrored?: boolean;
+}
+
+/** 不走 drawHead 的动作（摸鱼、伸懒腰、补妆、捏脸）画完头后调用；没过节时什么都不画。 */
+export function drawHatOn(ctx: CanvasRenderingContext2D, seat: HatSeat = { ...crown, tilt: 0, scale: 1 }): void {
+  if (!holidayHat) return;
+  ctx.save();
+  ctx.translate(seat.x, seat.y);
+  ctx.rotate(seat.tilt);
+  ctx.scale(seat.mirrored ? -seat.scale : seat.scale, seat.scale);
+  ctx.translate(-crown.x, -crown.y);
+  wearHolidayHat(ctx);
+  ctx.restore();
+}
+
 function drawHolidayHat(ctx: CanvasRenderingContext2D, hat: HolidayHat): void {
   ctx.save();
   ctx.strokeStyle = ink;
@@ -351,11 +398,12 @@ function drawHolidayHat(ctx: CanvasRenderingContext2D, hat: HolidayHat): void {
     ctx.fill();
     ctx.stroke();
   } else if (hat === 'party') {
+    // 帽尖压低一些，蹦跳时顶上的毛球也不会被画面上沿裁掉。
     const cone = new Path2D();
-    cone.moveTo(94, 38);
-    cone.lineTo(128, -2);
-    cone.lineTo(150, 36);
-    cone.quadraticCurveTo(122, 46, 94, 38);
+    cone.moveTo(96, 38);
+    cone.lineTo(126, 7);
+    cone.lineTo(148, 36);
+    cone.quadraticCurveTo(122, 46, 96, 38);
     cone.closePath();
     ctx.fillStyle = '#ffd66b';
     ctx.fill(cone);
@@ -373,7 +421,7 @@ function drawHolidayHat(ctx: CanvasRenderingContext2D, hat: HolidayHat): void {
     ctx.stroke(cone);
     ctx.fillStyle = '#8fd3ff';
     ctx.beginPath();
-    ctx.arc(128, -4, 7, 0, Math.PI * 2);
+    ctx.arc(126, 4.5, 6, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
   } else if (hat === 'willow') {
@@ -636,7 +684,7 @@ function drawHead(
 
   ctx.fillStyle = ink;
   if (!isBubu && !centered) oval(ctx, rightEarX, rightEarY, 16.6, 16.1, 0.35 + earTilt);
-  if (holidayHat) drawHolidayHat(ctx, holidayHat);
+  wearHolidayHat(ctx);
   if (rub.amount < 1) {
     ctx.save();
     ctx.globalAlpha *= 1 - rub.amount;

@@ -1,4 +1,4 @@
-import type { Character, HeadHitArea } from './bearScene';
+import { drawHatOn, type Character, type HatSeat, type HeadHitArea } from './bearScene';
 import { mix } from './drawUtils';
 
 export const fishingFrameMs = 90;
@@ -299,6 +299,9 @@ const earSpecs: readonly EarSpec[] = [
   { cx: 142.5, cy: 34.0, rx: 19.2, ry: 17.8, angle: 0.44 },
 ];
 
+// 头微微歪着，帽子跟着双耳连线倾斜。
+const hatSeat: HatSeat = { x: 81, y: 21, tilt: -0.143, scale: 1.12, mirrored: true };
+
 // 布布头线只在双耳开口内留白（使用独立 Path2D 再 addPath，避免两个椭圆间产生连线）。
 const bubuEarStrokeClip = (() => {
   const clip = new Path2D();
@@ -402,6 +405,7 @@ function drawHead(ctx: CanvasRenderingContext2D, character: Character, eyeOpen: 
   ctx.lineJoin = 'round';
   ctx.stroke(headStrokePath);
   ctx.restore();
+  drawHatOn(ctx, hatSeat);
 
   // 双眼与小嘴（眨眼横线顺应脸部微倾）
   ctx.fillStyle = ink;

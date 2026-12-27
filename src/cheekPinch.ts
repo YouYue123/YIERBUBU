@@ -1,5 +1,5 @@
 import {
-  bearToScene, colors, drawBearScene, drawSceneChair, drawWorkstation,
+  bearToScene, colors, drawBearScene, drawHatOn, drawSceneChair, drawWorkstation,
   ink, outlineWidth, smile, type Character, type HeadHitArea, type Workstation,
 } from './bearScene';
 import { clamp, easeOutBack, easeOutCubic, mix, oval, smoothStep } from './drawUtils';
@@ -774,6 +774,18 @@ export function drawCheekPinchFrame(
     ctx.fillStyle = ink;
     oval(ctx, rightEarPt.x, rightEarPt.y, 16.6 * rightEarScale, 16.1 * rightEarScale, nearEarTilt + earSkewRot * 0.5);
   }
+
+  // 帽子跟着头顶和双耳一起被牵拉。
+  const crownPt = warp.point(121, 26);
+  const earsX = rightEarRaw.x - leftEarRaw.x;
+  const earsY = rightEarRaw.y - leftEarRaw.y;
+  const restEarsX = nearEarX - (isBubu ? 66 : 67);
+  const restEarsY = isBubu ? 0 : -1;
+  drawHatOn(ctx, {
+    ...crownPt,
+    tilt: Math.atan2(earsY, earsX) - Math.atan2(restEarsY, restEarsX),
+    scale: Math.hypot(earsX, earsY) / Math.hypot(restEarsX, restEarsY),
+  });
 
   // 双眼：左眼精准匹配原版横向拉扁/高提上扬；右眼大幅跟移且保持圆润（与原版实测 ratio≈0.97 一致）！
   const lEyeRx = mix(6.9, 6.9 + 1.60 * horizPull + 0.30 * warp.liftRatio - 0.35 * warp.pushRatio, easeAmount);

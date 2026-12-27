@@ -49,6 +49,9 @@ const loweredTail: readonly [number, number, number][] = [
 ];
 // 完成气泡更宽，右边还挂着铃铛，下移时往左收一点免得被窗口裁掉。
 const wideInset = 11;
+function insetOf(mode: VisibleMode, lowered: boolean): number {
+  return lowered && (mode === 'done' || mode === 'error') ? wideInset : 0;
+}
 const bubbleSize: Record<VisibleMode, { rx: number; ry: number }> = {
   busy: { rx: 56, ry: 40 },
   attention: { rx: 50, ry: 40 },
@@ -189,7 +192,7 @@ export class ClaudeOverlay {
     const mode = this.mode(now);
     if (mode === 'none') return false;
     const { rx, ry } = bubbleSize[mode];
-    const sx = x - (this.lowered ? loweredShift.x : 0);
+    const sx = x - (this.lowered ? loweredShift.x : 0) + insetOf(mode, this.lowered);
     const sy = y - (this.lowered ? loweredShift.y : 0);
     const inBubble = ((sx - anchor.x) / rx) ** 2 + ((sy - anchor.y) / ry) ** 2 <= 1;
     const tail = this.lowered ? loweredTail : tailDots;
@@ -279,7 +282,7 @@ function drawBubble(
   if (alpha <= 0.01) return;
   const { rx, ry } = bubbleSize[mode];
   ctx.save();
-  if (tail === loweredTail && (mode === 'done' || mode === 'error')) ctx.translate(-wideInset, 0);
+  ctx.translate(-insetOf(mode, tail === loweredTail), 0);
   ctx.globalAlpha *= clamp(alpha);
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';

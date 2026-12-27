@@ -1,5 +1,5 @@
 import {
-  bearToScene, collar, colors, drawSceneChair, drawWorkstation, ink, outlineWidth, sideHead, smile,
+  bearToScene, collar, colors, drawHatOn, drawSceneChair, drawWorkstation, ink, outlineWidth, sideHead, smile,
   type HeadHitArea, type Workstation,
 } from './bearScene';
 import { bell, clamp, easeInOutCubic, easeOutCubic, mix, oval, smoothStep } from './drawUtils';
@@ -690,6 +690,7 @@ function drawHead(ctx: CanvasRenderingContext2D, spec: FrameSpec): void {
 
   ctx.fillStyle = ink;
   oval(ctx, 173 + spreadBear, 40, 16.6, 16.1, 0.35);
+  drawHatOn(ctx);
 
   ctx.save();
   ctx.translate(fdx, fdy);

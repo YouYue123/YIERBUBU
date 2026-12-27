@@ -1,4 +1,4 @@
-import { drawBearScene, drawSceneChair, drawWorkstation, scene, type Character, type HeadHitArea, type Workstation } from './bearScene';
+import { drawBearScene, drawHatOn, drawSceneChair, drawWorkstation, scene, setHatCeiling, type Character, type HeadHitArea, type Workstation } from './bearScene';
 import { clamp, smoothStep } from './drawUtils';
 import { stretchFrameCount, type StretchArtwork } from './stretchMotion';
 import type { ChairMotion } from './swivelChair';
@@ -14,6 +14,9 @@ const artworkY = 59;
 const artworkScale = 1.67;
 const reachingHead = new Path2D('M 35 92 C 16 93 12 65 29 57 L 45 51 C 65 20 104 9 143 18 C 166 15 177 26 184 47 C 190 65 200 84 197 105 C 197 127 170 143 128 146 C 89 151 55 145 45 123 C 40 113 37 101 35 92 Z');
 const restingHead = new Path2D('M 40 86 C 19 89 17 63 37 58 L 52 54 C 71 29 101 22 133 25 C 153 22 171 30 181 49 C 193 65 197 87 192 112 C 184 137 152 151 113 155 C 81 158 55 149 44 128 C 37 113 37 98 40 86 Z');
+// 各帧原画的头顶位置和倾角（两只角色一致）：前 12 帧伸展时左右微颤，随后放松，第 16 帧起不再动。
+const reachingCrowns = [[86, 21.3, -0.318], [86, 21, -0.326]] as const;
+const relaxingCrowns = [[86, 24, -0.279], [88, 27.6, -0.262], [91, 32.8, -0.234], [91, 30.8, -0.234], [91, 29.8, -0.234]] as const;
 const identity = new DOMMatrix();
 const stillRub = { x: 0, y: 0, amount: 0 };
 const transitionLayer = document.createElement('canvas');
@@ -38,6 +41,11 @@ export function stretchFramesReady(): boolean {
   return frames.complete && frames.naturalWidth > 0;
 }
 
+function drawArtworkHat(ctx: CanvasRenderingContext2D, frame: number): void {
+  const [x, y, tilt] = frame < 12 ? reachingCrowns[frame % 2] : relaxingCrowns[Math.min(frame - 12, relaxingCrowns.length - 1)];
+  drawHatOn(ctx, { x, y, tilt, scale: 1.1, mirrored: true });
+}
+
 function drawArtwork(ctx: CanvasRenderingContext2D, character: Character, frame: number): HeadHitArea {
   const column = frame % framesPerRow;
   const row = Math.floor(frame / framesPerRow) + (character === '布布' ? rowsPerCharacter : 0);
@@ -45,6 +53,7 @@ function drawArtwork(ctx: CanvasRenderingContext2D, character: Character, frame:
   ctx.translate(artworkX + frameSize * artworkScale, artworkY);
   ctx.scale(-artworkScale, artworkScale);
   ctx.drawImage(frames, column * frameSize, row * frameSize, frameSize, frameSize, 0, 0, frameSize, frameSize);
+  drawArtworkHat(ctx, frame);
   const transform = ctx.getTransform();
   ctx.restore();
   return { path: frame < 12 ? reachingHead : restingHead, transform };
@@ -107,6 +116,7 @@ function drawTransition(
   const layer = transitionContext;
   layer.clearRect(0, 0, scene.width, scene.height);
   layer.save();
+  setHatCeiling(-(chair.camera.f + chair.camera.b * pivotX) / chair.camera.d);
   let hit: HeadHitArea;
   if (showingArtwork) {
     const motion = returning ? clamp((1 - progress) / 0.55) : 1 - smoothStep((progress - 0.43) / 0.57);
@@ -125,6 +135,7 @@ function drawTransition(
       { ...chair, camera: identity }, 1, null, true);
   }
   layer.restore();
+  setHatCeiling(0);
   if (handoff > 0 && handoff < 1) alignTransition(layer, handoff, returning, showingArtwork);
   ctx.drawImage(transitionLayer, 0, 0);
   return { path: hit.path, transform: ctx.getTransform().multiply(hit.transform) };
