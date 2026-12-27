@@ -953,14 +953,6 @@ const SCENE_COUNTRIES: [(&str, &[SceneChoice]); 10] = [
     ("澳大利亚", &[SceneChoice::Sydney]),
     ("美国", &[SceneChoice::SanFrancisco]),
 ];
-/// 串门子菜单：id 后缀与前端 `Prank` 一致，"random" 表示随便挑一个。
-const VISIT_ITEM_PREFIX: &str = "visit:";
-const VISIT_PRANKS: [(&str, &str); 4] = [
-    ("random", "随便捣乱"),
-    ("bonk", "扔纸团"),
-    ("note", "贴便利贴"),
-    ("lights", "关灯"),
-];
 
 /// 双人互动子菜单。配对后才有；id 后缀对应要发给对方的捣乱。
 #[cfg(any(windows, target_os = "macos"))]
@@ -977,18 +969,6 @@ const LAN_PRANKS: [(&str, &str, Prank); 3] = [
 fn build_pet_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let desktop = app.state::<Desktop>();
     let character = desktop.file.lock().unwrap().saved.preferences.character;
-    let visit_label = match character {
-        Character::一二 => "叫布布来串门",
-        Character::布布 => "叫一二来串门",
-    };
-    let mut visit_menu = SubmenuBuilder::new(app, visit_label);
-    for (index, (id, label)) in VISIT_PRANKS.into_iter().enumerate() {
-        visit_menu = visit_menu.text(format!("{VISIT_ITEM_PREFIX}{id}"), label);
-        if index == 0 {
-            visit_menu = visit_menu.separator();
-        }
-    }
-    let visit_menu = visit_menu.build()?;
     let (lan_paired, lan_online, lan_quiet) = crate::lan::menu(app);
     let mut lan_menu = SubmenuBuilder::new(app, if lan_online { "去找 TA" } else { "去找 TA（不在线）" })
         .item(&MenuItemBuilder::with_id("lan-write", "写便利贴…").enabled(lan_online).build(app)?)
@@ -1060,8 +1040,7 @@ fn build_pet_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         .text("settings", "设置…")
         .separator()
         .item(&idle_menu)
-        .text("stats", "今日统计牌")
-        .item(&visit_menu);
+        .text("stats", "今日统计牌");
     let menu = if lan_paired {
         menu.item(&lan_menu)
     } else {
@@ -1106,10 +1085,6 @@ fn menu_action(app: &AppHandle, id: &str) -> Option<MenuAction> {
         "stats" => MenuAction::Stats,
         "claude-enabled" => MenuAction::ToggleClaude,
         "quit" => MenuAction::Quit,
-        _ if id.starts_with(VISIT_ITEM_PREFIX) => {
-            let name = &id[VISIT_ITEM_PREFIX.len()..];
-            MenuAction::Visit(VISIT_PRANKS.into_iter().find(|(prank, _)| *prank == name)?.0)
-        }
         _ if id.starts_with(LAN_ITEM_PREFIX) => {
             let name = &id[LAN_ITEM_PREFIX.len()..];
             MenuAction::LanPrank(LAN_PRANKS.into_iter().find(|(prank, ..)| *prank == name)?.2)
@@ -1162,8 +1137,6 @@ pub enum MenuAction {
     Scene(SceneChoice),
     /// 显示或收起桌宠右上方的今日统计挂牌。
     Stats,
-    /// 另一位角色来捣乱；参数是捣乱方式（或 "random"）。
-    Visit(&'static str),
     ToggleClaude,
     /// 打开写便利贴的小窗口。
     WriteNote,
@@ -1237,12 +1210,6 @@ pub fn run_menu_action(app: &AppHandle, action: MenuAction) -> Result<(), String
                     set_visible(&window, &desktop, true)?;
                 }
                 window.emit("pet-stats", ())?;
-            }
-            MenuAction::Visit(prank) => {
-                if !desktop.visible.load(Ordering::Relaxed) {
-                    set_visible(&window, &desktop, true)?;
-                }
-                window.emit("pet-visit", prank)?;
             }
             MenuAction::ToggleClaude => {
                 let (enabled, _) = crate::claude_bridge::menu_state(app);

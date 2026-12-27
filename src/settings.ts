@@ -201,12 +201,6 @@ for (const { kind, input, output } of ranges) {
   });
 }
 
-// 串门开关只存本机，桌宠每次准备串门时读取。
-const visitsKey = 'yierbubu.visits';
-const visitsToggle = document.querySelector<HTMLInputElement>('#pet-visits')!;
-visitsToggle.checked = localStorage.getItem(visitsKey) !== 'off';
-visitsToggle.addEventListener('change', () => localStorage.setItem(visitsKey, visitsToggle.checked ? 'on' : 'off'));
-
 form.addEventListener('submit', (event) => event.preventDefault());
 form.addEventListener('change', (event) => {
   const change = preferenceFor(event.target);

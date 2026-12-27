@@ -2,7 +2,7 @@ import { drawBearScene, ink, type Character, type HeadRubMotion, type Workstatio
 import { bell, clamp, easeInCubic, easeInOutCubic, easeOutCubic, mix, smoothStep } from './drawUtils';
 import { drawTextNote, pinnedPose } from './stickyNote';
 
-// 串门捣乱：另一位始终躲在画面外，只听得见「嘿嘿」，捣乱全靠道具。
+// 配对的 TA 来捣乱：始终躲在画面外，只听得见「嘿嘿」，捣乱全靠道具。
 // 桌宠照常坐着挨捣乱，最后气鼓鼓地「哼」一声。
 
 export const pranks = ['bonk', 'note', 'lights'] as const;
@@ -15,23 +15,18 @@ export interface Visit {
   startedAt: number;
   // 敲键打断时把捣乱截短到这一刻，直接进入「哼」。
   cutAt?: number;
-  /** 真的由配对的另一台电脑发来：就算正在敲键，也至少演到砸中、贴上那一下。 */
-  remote?: boolean;
   /** 对方写在便利贴上的字。 */
   text?: string;
 }
 
 const reactionMs = 1_800;
-const remoteMinMs = 1_600;
+// 就算正在敲键，也至少演到砸中、贴上那一下。
+const minPrankMs = 1_600;
 const prankMs: Record<Prank, number> = { bonk: 2_600, note: 3_200, lights: 3_000 };
 const noRub = { x: 0, y: 0, amount: 0 };
 
 export function otherCharacter(character: Character): Character {
   return character === '一二' ? '布布' : '一二';
-}
-
-export function randomPrank(): Prank {
-  return pranks[Math.floor(Math.random() * pranks.length)];
 }
 
 export function isPrank(value: unknown): value is Prank {
@@ -49,7 +44,7 @@ export function visitDuration(visit: Visit): number {
 
 // 把捣乱截到当前进度；已经在「哼」阶段就不变。
 export function cutVisit(visit: Visit, elapsedMs: number): void {
-  if (elapsedMs < prankLength(visit)) visit.cutAt = Math.max(visit.remote ? remoteMinMs : 0, elapsedMs);
+  if (elapsedMs < prankLength(visit)) visit.cutAt = Math.max(minPrankMs, elapsedMs);
 }
 
 export function visitLabel(visit: Visit): string {

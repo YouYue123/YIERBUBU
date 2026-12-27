@@ -2,7 +2,7 @@
 // 都叠在场景最上层，不影响桌宠正在做的事。
 
 import { ink, type Character } from './bearScene';
-import { clamp, easeOutBack, oval, plateau, smoothStep } from './drawUtils';
+import { clamp, easeInCubic, easeOutBack, oval, plateau, smoothStep } from './drawUtils';
 import { drawTextNote, noteSize, pinnedPose } from './stickyNote';
 import type { Prank } from './visit';
 
@@ -11,6 +11,9 @@ export type LanIncoming = LanAction & { from: Character };
 export type LanSent = LanAction & { outcome: 'shown' | 'quiet' | 'offline' | 'lost' };
 
 const maxNotes = 6;
+/** 看得到便利贴的人动过键鼠后，再留这么久就自己掉下来；人不在时一直留着。 */
+const noteStayMs = 60_000;
+const noteFallMs = 900;
 const heartMs = 1_900;
 const cuddleMs = 3_800;
 const cuddleGapMs = 7_000;
@@ -20,6 +23,12 @@ const together = 2_000;
 const heartColors = ['#ff8fa3', '#f2688a', '#ffb3c1'];
 const heartPath = new Path2D('M 0 9 C -5 4 -11 0 -11 -5 C -11 -11 -3.5 -12 0 -6 C 3.5 -12 11 -11 11 -5 C 11 0 5 4 0 9 Z');
 const font = 'ui-rounded, "SF Pro Rounded", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif';
+
+interface PinnedNote {
+  text: string;
+  /** 露在最上面之后，第一次有人动键鼠的时刻。 */
+  seenAt?: number;
+}
 
 interface Heart {
   at: number;
@@ -45,7 +54,8 @@ export function prankText(prank: Prank): string {
 }
 
 export class LanOverlay {
-  private notes: string[] = [];
+  private notes: PinnedNote[] = [];
+  private falling: { text: string; at: number } | null = null;
   private hearts: Heart[] = [];
   private toast: { text: string; at: number } | null = null;
   private cuddle: { at: number; pair: readonly [Character, Character] } | null = null;
@@ -53,8 +63,31 @@ export class LanOverlay {
   private peer: Character = '布布';
 
   pin(text: string): void {
-    this.notes.push(text);
+    // 被盖住的那张等重新露出来再算时间。
+    const covered = this.notes.at(-1);
+    if (covered) covered.seenAt = undefined;
+    this.notes.push({ text });
     if (this.notes.length > maxNotes) this.notes.shift();
+  }
+
+  /** 有人动了键鼠。最上面那张刚开始计时时返回 true。 */
+  markSeen(now: number): boolean {
+    const top = this.notes.at(-1);
+    if (!top || top.seenAt !== undefined) return false;
+    top.seenAt = now;
+    return true;
+  }
+
+  /** 最上面那张还要留多久；没在计时返回 null。 */
+  noteRemaining(now: number): number | null {
+    const seenAt = this.notes.at(-1)?.seenAt;
+    return seenAt === undefined ? null : Math.max(0, seenAt + noteStayMs - now);
+  }
+
+  /** 最上面那张飘落。 */
+  dropNote(now: number): void {
+    const note = this.notes.pop();
+    if (note) this.falling = { text: note.text, at: now };
   }
 
   /** 点在便利贴上就揭掉最上面一张。 */
@@ -96,7 +129,8 @@ export class LanOverlay {
   animating(now: number): boolean {
     return this.hearts.some(({ at }) => now - at < heartMs)
       || (this.toast !== null && now - this.toast.at < toastMs)
-      || (this.cuddle !== null && now - this.cuddle.at < cuddleMs);
+      || (this.cuddle !== null && now - this.cuddle.at < cuddleMs)
+      || (this.falling !== null && now - this.falling.at < noteFallMs);
   }
 
   /** still：开了「减少动态效果」，只画静止的样子。 */
@@ -105,13 +139,26 @@ export class LanOverlay {
     if (this.toast && now - this.toast.at >= toastMs) this.toast = null;
 
     // 下面压着的便利贴露出一点边。
-    this.notes.forEach((text, index) => {
+    this.notes.forEach(({ text }, index) => {
       const depth = Math.min(3, this.notes.length - 1 - index);
       drawTextNote(ctx, text, {
         x: pinnedPose.x + depth * 3, y: pinnedPose.y - depth * 5,
         angle: pinnedPose.angle + (depth === 0 ? 0 : (depth % 2 ? 0.09 : -0.07)),
       });
     });
+    if (this.falling) {
+      const u = (now - this.falling.at) / noteFallMs;
+      if (u >= 1 || still) this.falling = null;
+      else {
+        ctx.save();
+        ctx.globalAlpha *= 1 - smoothStep((u - 0.5) / 0.5);
+        drawTextNote(ctx, this.falling.text, {
+          x: pinnedPose.x + Math.sin(u * 6) * 16, y: pinnedPose.y + 240 * easeInCubic(u),
+          angle: pinnedPose.angle + Math.sin(u * 5) * 0.25,
+        });
+        ctx.restore();
+      }
+    }
     if (this.cuddle) {
       const elapsed = now - this.cuddle.at;
       if (elapsed < cuddleMs) drawCuddle(ctx, this.cuddle.pair, still ? cuddleMs / 2 : elapsed, still);

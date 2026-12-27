@@ -33,12 +33,9 @@ import { drawStatsCard, onStatsCard } from './statsCard';
 import { ClaudeOverlay, type ClaudeDone, type ClaudeStatus } from './claudeStatus';
 import { WorkActor, WorkRhythm, type WorkFace } from './claudeWork';
 import { LanOverlay, prankText, sentText, type LanIncoming, type LanSent } from './lanPlay';
-import { cutVisit, drawVisit, isPrank, otherCharacter, randomPrank, visitDuration, visitLabel, type Prank, type Visit } from './visit';
+import { cutVisit, drawVisit, isPrank, otherCharacter, visitDuration, visitLabel, type Prank, type Visit } from './visit';
 
 const contactProgress = 0.75;
-// 串门在随机小动作里的占比，以及设置里的开关（存本机，设置窗口和桌宠窗口共用）。
-const visitShare = 0.15;
-const visitsKey = 'yierbubu.visits';
 const minTapProgress = 0.94;
 const changeKeySeconds = 0.06;
 const mouseIdleDelayMs = 350;
@@ -328,11 +325,6 @@ async function startBearScene(
       render();
     });
     document.querySelector<HTMLButtonElement>('#stats-debug')!.addEventListener('click', () => setStatsSign(!statsSignVisible));
-    const visitControl = document.querySelector<HTMLSelectElement>('#visit-debug')!;
-    visitControl.addEventListener('change', () => {
-      if (visitControl.value) requestVisit(isPrank(visitControl.value) ? visitControl.value : undefined);
-      visitControl.value = '';
-    });
     // 浏览器预览连不了另一台电脑，用下拉框模拟对方发来的动作。
     const lanControl = document.querySelector<HTMLSelectElement>('#lan-debug')!;
     lanControl.addEventListener('change', () => {
@@ -414,12 +406,13 @@ async function startBearScene(
   // 今日统计挂牌：菜单开关，选择存在本机。
   const statsSignKey = 'yierbubu.statsSign';
   let statsSignVisible = localStorage.getItem(statsSignKey) === 'on';
-  // 另一位角色来串门表演；期间画面上只有一个角色。
+  // 配对的 TA 正在来捣乱；期间画面上只有一个角色。
   let visit: Visit | null = null;
   const lan = new LanOverlay();
   const lanQueue: Exclude<LanIncoming, { kind: 'rub' }>[] = [];
   let lanQueueTimer: number | undefined;
   let lanRedrawTimer: number | undefined;
+  let lanNoteTimer: number | undefined;
   let lanRubTimer: number | undefined;
   const claude = new ClaudeOverlay();
   const claudeActor = new WorkActor();
@@ -794,10 +787,6 @@ async function startBearScene(
         shortIdleAttemptedForAt = lastActivityAt;
         shortIdleDelayMs = randomShortIdleDelay();
         if (Math.random() < shortIdleTriggerChance) {
-          if (visitsEnabled() && Math.random() < visitShare) {
-            startVisit(now);
-            return;
-          }
           startIdle(pickShortIdle(character), now);
         } else {
           scheduleIdleTick(now);
@@ -820,6 +809,7 @@ async function startBearScene(
   function recordActivity(deliberate = false): void {
     if (!inputEnabled) return;
     lastUserActivityAt = performance.now();
+    if (!document.hidden && lan.markSeen(lastUserActivityAt)) tidyLanNotes();
     if (deliberate && visit) {
       cutVisit(visit, performance.now() - visit.startedAt);
       scheduleMotion();
@@ -829,21 +819,6 @@ async function startBearScene(
       return;
     }
     wakeFromIdle();
-  }
-
-  function visitsEnabled(): boolean {
-    return localStorage.getItem(visitsKey) !== 'off' && !reducedMotion.matches;
-  }
-
-  function startVisit(now: number, prank: Prank = randomPrank(), remote?: { guest: Character; text?: string }): void {
-    visit = {
-      host: character, guest: remote?.guest ?? otherCharacter(character), prank, startedAt: now,
-      remote: remote !== undefined, text: remote?.text,
-    };
-    projectionLayer.replaceChildren();
-    updateSceneLabel();
-    status.textContent = visitLabel(visit);
-    scheduleMotion();
   }
 
   function endVisit(now: number): void {
@@ -857,8 +832,8 @@ async function startBearScene(
     scheduleIdleTick(now);
   }
 
-  // 菜单「叫…来串门」里选的捣乱方式；不指定就随便挑。
-  function requestVisit(prank?: Prank, remote?: { guest: Character; text?: string }): boolean {
+  /** 开始演 TA 的捣乱；现在演不了时返回 false。 */
+  function startVisit(guest: Character, prank: Prank, text?: string): boolean {
     if (visit || exitStartedAt !== null || characterSwitch || selectedCharacter !== character || reducedMotion.matches) return false;
     const now = performance.now();
     endEntrance(now);
@@ -871,7 +846,11 @@ async function startBearScene(
     activeIdle = null;
     idleExit = null;
     lastActivityAt = now;
-    startVisit(now, prank, remote);
+    visit = { host: character, guest, prank, startedAt: now, text };
+    projectionLayer.replaceChildren();
+    updateSceneLabel();
+    status.textContent = visitLabel(visit);
+    scheduleMotion();
     return true;
   }
 
@@ -906,8 +885,8 @@ async function startBearScene(
       redrawLan();
       return;
     }
-    const remote = { guest: next.from, text: next.kind === 'note' ? next.text : undefined };
-    if (requestVisit(next.kind === 'note' ? 'note' : next.prank, remote)) lanQueue.shift();
+    const started = next.kind === 'note' ? startVisit(next.from, 'note', next.text) : startVisit(next.from, next.prank);
+    if (started) lanQueue.shift();
     if (lanQueue.length > 0) lanQueueTimer = window.setTimeout(playLanQueue, 400);
   }
 
@@ -927,6 +906,21 @@ async function startBearScene(
     render();
     window.clearTimeout(lanRedrawTimer);
     lanRedrawTimer = window.setTimeout(render, 4_000);
+  }
+
+  // 便利贴看过一会儿就自己飘落；没到时间就等到那一刻再看。
+  function tidyLanNotes(): void {
+    window.clearTimeout(lanNoteTimer);
+    lanNoteTimer = undefined;
+    const now = performance.now();
+    const remaining = lan.noteRemaining(now);
+    if (remaining === null) return;
+    if (remaining > 0) {
+      lanNoteTimer = window.setTimeout(tidyLanNotes, remaining);
+      return;
+    }
+    lan.dropNote(now);
+    redrawLan();
   }
 
   function sendLanRub(): void {
@@ -1692,7 +1686,6 @@ async function startBearScene(
       console.error('读取 Claude 状态失败', error);
     });
     void petWindow.listen('pet-stats', () => setStatsSign(!statsSignVisible));
-    void petWindow.listen<string>('pet-visit', ({ payload }) => requestVisit(isPrank(payload) ? payload : undefined));
     void petWindow.listen<LanIncoming>('lan-incoming', ({ payload }) => receiveLan(payload));
     void petWindow.listen<LanSent>('lan-sent', ({ payload }) => showLanSent(payload));
     void petWindow.listen('pet-exit', () => {
@@ -1732,8 +1725,9 @@ async function startBearScene(
   updateSceneLabel();
   resizeCanvas();
   updateBackdrop();
-  // 番茄钟已移除，清掉旧版本留下的计时记录。
+  // 番茄钟和单机串门已移除，清掉旧版本留下的记录。
   localStorage.removeItem('yierbubu.focus');
+  localStorage.removeItem('yierbubu.visits');
   if (entranceStartedAt !== null) scheduleMotion();
   updateIdleScene();
 }
