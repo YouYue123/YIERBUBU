@@ -19,6 +19,10 @@ import { whistleDurationMs } from './whistle';
 import { drawMakeupFrame } from './makeup';
 import { makeupDurationMs, makeupNextFrameIn } from './makeupMotion';
 import { nosePickDurationMs, nosePickNextFrameIn } from './nosePick';
+import { colaDurationMs } from './cola';
+import { cookieDurationMs } from './cookie';
+import { drumstickDurationMs } from './drumstick';
+import { noodleDurationMs } from './noodle';
 import { drawCheekPinchFrame, type CheekPinchMotion } from './cheekPinch';
 import { showKeyProjection } from './keyProjection';
 import { tauri, type PetPreferences, type PetSettings } from './desktopApi';
@@ -95,6 +99,10 @@ type LongIdleKind = 'fishing' | 'phone';
 const shortIdleActions = {
   tea: { durationMs: teaDurationMs, weight: 2 },
   boba: { durationMs: bobaDurationMs, weight: 2 },
+  cola: { durationMs: colaDurationMs, weight: 1 },
+  noodle: { durationMs: noodleDurationMs, weight: 1 },
+  drumstick: { durationMs: drumstickDurationMs, weight: 1 },
+  cookie: { durationMs: cookieDurationMs, weight: 1 },
   stretch: { durationMs: stretchDurationMs, weight: 2, ready: stretchFramesReady },
   whistle: { durationMs: whistleDurationMs, weight: 1 },
   makeup: {
@@ -148,6 +156,10 @@ const idleDescriptions: Record<IdleKind, string> = {
   phone: '正在偷偷玩手机',
   tea: '正在喝热茶',
   boba: '正在喝珍珠奶茶',
+  cola: '正在喝可乐',
+  noodle: '正在吃泡面',
+  drumstick: '正在啃鸡腿',
+  cookie: '正在吃饼干',
   stretch: '正在伸懒腰',
   whistle: '正在吹口哨',
   makeup: '正在补妆',
@@ -1050,7 +1062,13 @@ async function startBearScene(
     return event.code === 'Tab' || event.code === 'Escape' || event.metaKey || event.ctrlKey || event.altKey;
   }
 
-  window.addEventListener('keydown', (event) => {
+  // WebKit 在 macOS 上只在锁定大写时发 keydown、解除时发 keyup，不对应按键的按下和松开。
+  // 两者都当作一次轻敲，否则爪子会停在 Caps 键上，直到再次切换或失焦。
+  function isCapsLockToggle(event: KeyboardEvent): boolean {
+    return event.code === 'CapsLock' && navigator.platform.startsWith('Mac');
+  }
+
+  function handleKeyDown(event: KeyboardEvent): void {
     if (!inputEnabled || exitStartedAt !== null) return;
     recordActivity(true);
     if (event.target instanceof Element && header.contains(event.target)
@@ -1058,13 +1076,20 @@ async function startBearScene(
     const key = keyForCode(event.code);
     if (!key) return;
     if (!preserveBrowserShortcut(event)) event.preventDefault();
-    if (!event.repeat) {
-      recordKey();
-      hold(`key:${event.code}`, key, true);
-    }
-  });
+    if (event.repeat) return;
+    const source = `key:${event.code}`;
+    recordKey();
+    hold(source, key, true);
+    if (isCapsLockToggle(event)) release(source);
+  }
+
+  window.addEventListener('keydown', handleKeyDown);
 
   window.addEventListener('keyup', (event) => {
+    if (isCapsLockToggle(event)) {
+      handleKeyDown(event);
+      return;
+    }
     if (!inputEnabled || exitStartedAt !== null) return;
     recordActivity();
     const source = `key:${event.code}`;

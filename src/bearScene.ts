@@ -10,6 +10,10 @@ import {
 } from './idleActions';
 import { clamp, clipAboveKeyboard, mix, oval, smoothStep } from './drawUtils';
 import { drawWhistleEye, drawWhistleMouth, drawWhistleNotes } from './whistle';
+import { drawColaBrows, drawColaEye, drawColaOverlay } from './cola';
+import { drawCookieOverlay } from './cookie';
+import { drawDrumstickOverlay } from './drumstick';
+import { drawNoodleCupAndArms, drawNoodleEye, drawNoodleTorso } from './noodle';
 import { drawNosePickEye, drawNosePickMouth, drawNosePickPaw } from './nosePick';
 
 export const scene = { width: 600, height: 500 };
@@ -124,6 +128,39 @@ const bubuHeadSegments = [
 ];
 export const sideHead = makeHeadPaths(sideHeadSegments);
 export const bubuHead = makeHeadPaths(bubuHeadSegments);
+
+// 吃东西时鼓起腮帮，吸可乐时把腮帮往里收。
+function puffHeadCheeks(base: readonly number[][], puff: number): HeadPaths {
+  if (puff <= 0.003) return base === sideHeadSegments ? sideHead : bubuHead;
+  const lx = puff * 2.5;
+  const rx = puff * 1.8;
+  const ly = puff * 0.7;
+  const segs = base.map((seg, i) => {
+    if (i === 0) return [seg[0] - lx * 0.35, seg[1] + ly * 0.3];
+    if (i === 1) return [seg[0] - lx, seg[1] + ly, seg[2] - lx * 1.15, seg[3] + ly * 0.5, seg[4] - lx * 0.25, seg[5]];
+    if (i === 5) return [seg[0], seg[1], seg[2] + rx * 0.25, seg[3], seg[4] + rx * 0.45, seg[5] + ly * 0.2];
+    if (i === 6) return [seg[0] + rx * 1.15, seg[1] + ly * 0.5, seg[2] + rx, seg[3] + ly, seg[4] + rx * 0.25, seg[5] + ly * 0.3];
+    if (i === 8) return [seg[0], seg[1], seg[2] - lx * 0.2, seg[3] + ly * 0.2, seg[4] - lx * 0.35, seg[5] + ly * 0.3];
+    return seg;
+  });
+  return makeHeadPaths(segs);
+}
+
+function suckHeadCheeks(base: readonly number[][], suck: number): HeadPaths {
+  if (suck <= 0.003) return base === sideHeadSegments ? sideHead : bubuHead;
+  const lx = suck * 2.9;
+  const rx = suck * 2.25;
+  const ly = suck * 0.55;
+  const segs = base.map((seg, i) => {
+    if (i === 0) return [seg[0] + lx * 0.35, seg[1] - ly * 0.25];
+    if (i === 1) return [seg[0] + lx, seg[1] - ly, seg[2] + lx * 1.15, seg[3] - ly * 0.35, seg[4] + lx * 0.25, seg[5]];
+    if (i === 5) return [seg[0], seg[1], seg[2] - rx * 0.25, seg[3], seg[4] - rx * 0.45, seg[5] - ly * 0.15];
+    if (i === 6) return [seg[0] - rx * 1.15, seg[1] - ly * 0.35, seg[2] - rx, seg[3] - ly, seg[4] - rx * 0.25, seg[5] - ly * 0.25];
+    if (i === 8) return [seg[0], seg[1], seg[2] + lx * 0.2, seg[3] - ly * 0.15, seg[4] + lx * 0.35, seg[5] - ly * 0.25];
+    return seg;
+  });
+  return makeHeadPaths(segs);
+}
 
 export function bubuHeadWhileRubbing(amount: number): HeadPaths {
   if (amount === 0) return bubuHead;
@@ -272,8 +309,8 @@ interface HeadRenderResult {
   paths: HeadPaths;
 }
 
-// 节日帽子：圣诞帽、新年派对帽、春节小红帽。由 main 按日期设置。
-export type HolidayHat = 'santa' | 'party' | 'cny';
+// 节日帽子和头饰：圣诞帽、派对帽、小红帽、柳条环、花、兔耳、毛线帽。由 main 按日期设置。
+export type HolidayHat = 'santa' | 'party' | 'cny' | 'willow' | 'rose' | 'chrysanthemum' | 'bunny' | 'beanie';
 let holidayHat: HolidayHat | null = null;
 export function setHolidayHat(hat: HolidayHat | null): void {
   holidayHat = hat;
@@ -336,6 +373,98 @@ function drawHolidayHat(ctx: CanvasRenderingContext2D, hat: HolidayHat): void {
     ctx.fillStyle = '#8fd3ff';
     ctx.beginPath();
     ctx.arc(128, -4, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else if (hat === 'willow') {
+    // 清明柳条环
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.moveTo(74, 42);
+    ctx.quadraticCurveTo(121, 24, 168, 42);
+    ctx.stroke();
+    ctx.strokeStyle = '#8a9a4f';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 1.8;
+    ctx.fillStyle = '#86c46c';
+    for (let i = 0; i < 9; i++) {
+      const t = i / 8;
+      ctx.beginPath();
+      ctx.ellipse(76 + 90 * t, 41 - 36 * t * (1 - t) + (i % 2 ? 5 : -5), 9, 3.6, (i % 2 ? 0.6 : -0.6), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+  } else if (hat === 'rose' || hat === 'chrysanthemum') {
+    // 七夕粉花 / 重阳簪菊
+    const petals = hat === 'rose' ? 6 : 12;
+    const x = 154;
+    const y = 32;
+    ctx.lineWidth = 2;
+    ctx.fillStyle = '#86c46c';
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.ellipse(x + side * 15, y + 7, 9, 4.5, side * 0.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.fillStyle = hat === 'rose' ? '#ff9dbb' : '#ffcf4d';
+    for (let i = 0; i < petals; i++) {
+      const angle = (i / petals) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.ellipse(x + Math.cos(angle) * 9, y + Math.sin(angle) * 9, 7, hat === 'rose' ? 5.5 : 3, angle, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.fillStyle = hat === 'rose' ? '#fff2a8' : '#e8962e';
+    ctx.beginPath();
+    ctx.arc(x, y, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else if (hat === 'bunny') {
+    // 中秋玉兔耳朵
+    for (const side of [-1, 1]) {
+      const x = 121 + side * 20;
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.ellipse(x, 20, 10, 21, side * 0.18, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#ffc1d0';
+      ctx.beginPath();
+      ctx.ellipse(x, 20, 4.5, 13, side * 0.18, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#f5c04a';
+    ctx.beginPath();
+    ctx.roundRect(82, 35, 78, 8, 4);
+    ctx.fill();
+    ctx.stroke();
+  } else if (hat === 'beanie') {
+    // 冬至 / 腊八毛线帽
+    ctx.fillStyle = '#6fa3c8';
+    ctx.beginPath();
+    ctx.moveTo(78, 42);
+    ctx.quadraticCurveTo(80, 6, 121, 4);
+    ctx.quadraticCurveTo(162, 6, 166, 42);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.roundRect(73, 32, 98, 13, 6.5);
+    ctx.fill();
+    ctx.stroke();
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    for (let x = 84; x < 166; x += 10) {
+      ctx.moveTo(x, 35);
+      ctx.lineTo(x, 42);
+    }
+    ctx.stroke();
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    ctx.arc(121, 1, 8, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
   } else {
@@ -402,14 +531,17 @@ function drawHead(
   const phone = deskIdle?.kind === 'phone' ? deskIdle.pose : null;
   const tea = deskIdle?.kind === 'tea' ? deskIdle.pose : null;
   const boba = deskIdle?.kind === 'boba' ? deskIdle.pose : null;
+  const cola = deskIdle?.kind === 'cola' ? deskIdle.pose : null;
+  const eatPose = deskIdle?.kind === 'noodle' || deskIdle?.kind === 'drumstick' || deskIdle?.kind === 'cookie'
+    ? deskIdle.pose : null;
   const sleep = deskIdle?.kind === 'sleep' ? deskIdle.pose : null;
   const whistle = deskIdle?.kind === 'whistle' ? deskIdle.pose : null;
   const nosePick = deskIdle?.kind === 'nosePick' && deskIdle.pose.expression > 0.003 ? deskIdle.pose : null;
   const idleDx = phone ? phone.hunch * 1.4 + phone.headExtraX : tea ? tea.headDx : boba ? boba.headDx : sleep ? sleep.headDx : 0;
   const idleDy = phone ? phone.hunch * 10.2 + phone.headExtraY : tea ? tea.headDy : boba ? boba.headDy
-    : sleep ? sleep.headDy : whistle?.headRise ?? 0;
+    : eatPose ? eatPose.headNod * 1.2 : sleep ? sleep.headDy : whistle?.headRise ?? 0;
   const idleRot = phone ? phone.hunch * 0.02 + phone.headExtraRot : tea ? tea.headRot : boba ? boba.headRot : sleep ? sleep.headRot : 0;
-  const idleScaleX = phone ? 1 - phone.headSquash : boba ? boba.headSquashX : sleep ? sleep.headSquashX : 1;
+  const idleScaleX = phone ? 1 - phone.headSquash : boba ? boba.headSquashX : cola ? 1 - 0.008 * cola.suck : sleep ? sleep.headSquashX : 1;
   const idleScaleY = phone ? 1 + phone.headSquash : boba ? boba.headSquashY : sleep ? sleep.headSquashY : 1;
 
   const transform = new DOMMatrix().translateSelf(120 + 1.5 * align, 84 - 2.6 * align)
@@ -425,7 +557,12 @@ function drawHead(
   ctx.save();
   ctx.transform(transform.a, transform.b, transform.c, transform.d, transform.e, transform.f);
   const isBubu = character === '布布';
-  const paths = centered ? bubuHead : isBubu ? bubuHeadWhileRubbing(rub.amount) : sideHead;
+  const headSegments = isBubu ? bubuHeadSegments : sideHeadSegments;
+  const chewing = rub.amount === 0 && !centered;
+  const paths = centered ? bubuHead
+    : chewing && eatPose && eatPose.cheekPuff > 0.003 ? puffHeadCheeks(headSegments, eatPose.cheekPuff)
+    : chewing && cola && cola.suck > 0.003 ? suckHeadCheeks(headSegments, cola.suck)
+    : isBubu ? bubuHeadWhileRubbing(rub.amount) : sideHead;
   const { outline } = paths;
   const bubuLeftEarX = mix(66, 67, rub.amount);
   const hitPath = centered ? frontHeadHitArea
@@ -436,16 +573,20 @@ function drawHead(
   const mirrored = facing === 'right';
   const cheekPath = mirrored ? undefined : centered ? frontCheekHitArea : leftCheekHitArea;
   const hitArea: HeadHitArea = { path: hitPath, cheek: cheekPath, transform: ctx.getTransform() };
+  const earLift = eatPose?.earLift ?? 0;
   const leftEarX = mirrored ? 57 : 85;
   const leftEarY = mirrored ? 50 : 35;
-  const rightEarX = mix(centered ? 175 : nearEarX, mirrored ? 159 : 187, gather) + 2 * align;
-  const rightEarY = mix(40, mirrored ? 35 : 50, gather) + 2 * align;
+  const rightEarX = mix(centered ? 175 : nearEarX, mirrored ? 159 : 187, gather) + 2 * align + earLift * 0.34;
+  const rightEarY = mix(40, mirrored ? 35 : 50, gather) + 2 * align - earLift * 1.7;
+  const farEarX = mix(centered ? 69 : isBubu ? bubuLeftEarX : 67, leftEarX, gather) - earLift * 0.625;
+  const farEarY = mix(isBubu ? 40 : 41, leftEarY, gather) - earLift * 2.5;
+  const earTilt = earLift * 0.055;
   if (isBubu) {
-    drawBubuEar(ctx, mix(centered ? 69 : bubuLeftEarX, leftEarX, gather), -0.32, mix(40, leftEarY, gather));
-    drawBubuEar(ctx, rightEarX, centered ? 0.32 : nearEarTilt, rightEarY);
+    drawBubuEar(ctx, farEarX, -0.32 - earTilt, farEarY);
+    drawBubuEar(ctx, rightEarX, (centered ? 0.32 : nearEarTilt) + earTilt, rightEarY);
   } else {
     ctx.fillStyle = ink;
-    oval(ctx, mix(centered ? 69 : 67, leftEarX, gather), mix(41, leftEarY, gather), centered ? 15.6 : 15.2, 15.8, -0.32);
+    oval(ctx, farEarX, farEarY, centered ? 15.6 : 15.2, 15.8, -0.32 - earTilt);
     if (centered) oval(ctx, rightEarX, rightEarY + 1, 15.6, 15.8, 0.32);
   }
 
@@ -454,16 +595,16 @@ function drawHead(
   ctx.save();
   ctx.clip(outline);
   ctx.fillStyle = colors[character].blush;
-  const idleBlushDrop = phone ? phone.hunch * 1.6 : boba ? -boba.suck * 0.8 : sleep ? sleep.sleepPose * 2.2 : 0;
+  const idleBlushDrop = phone ? phone.hunch * 1.6 : boba ? -boba.suck * 0.8 : cola ? -cola.suck * 1.15 : sleep ? sleep.sleepPose * 2.2 : 0;
   const idleBlushX = (phone ? phone.gazeX * 0.18 : 0) + (gazeOffset?.x ?? 0) * 0.18;
-  const bobaBlushIn = boba ? boba.suck * 1.4 : 0;
+  const cheekBlushIn = boba ? boba.suck * 1.4 : cola ? cola.suck * 3.45 : eatPose ? -eatPose.cheekPuff * 1.35 : 0;
   const blushDrop = (lookingDown ? 2.5 : 0) + idleBlushDrop;
   const rubFaceY = rub.y * 0.045;
   const leftBlush = centered ? { x: 72.5, y: 129.5 + blushDrop } : {
-    x: mix(56.5 + idleBlushX + bobaBlushIn, 53, rub.amount), y: mix(128 + blushDrop, 120, rub.amount) + rubFaceY,
+    x: mix(56.5 + idleBlushX + cheekBlushIn, 53, rub.amount), y: mix(128 + blushDrop, 120, rub.amount) + rubFaceY,
   };
   const rightBlush = centered ? { x: 171.5, y: 129.5 + blushDrop } : {
-    x: mix(155.5 + idleBlushX - bobaBlushIn * 0.7, 144, rub.amount), y: mix(130.5 + blushDrop, 117, rub.amount) + rubFaceY,
+    x: mix(155.5 + idleBlushX - cheekBlushIn * 0.7, 144, rub.amount), y: mix(130.5 + blushDrop, 117, rub.amount) + rubFaceY,
   };
   oval(ctx, mix(leftBlush.x, mirrored ? 82 : 65, gather) - 7 * align,
     mix(leftBlush.y, mirrored ? 124 : 112, gather) - 0.5 * align,
@@ -474,7 +615,7 @@ function drawHead(
   ctx.restore();
   if (isBubu) {
     ctx.save();
-    if (!centered) ctx.clip(gather > 0 ? makeEarClip(rightEarX, rightEarY) : bubuHeadStrokeClip, 'evenodd');
+    if (!centered) ctx.clip(gather > 0 || earLift > 0.006 ? makeEarClip(rightEarX, rightEarY) : bubuHeadStrokeClip, 'evenodd');
     ctx.stroke(paths.cheeks);
     // 下巴描边保持同一宽度，进入胸口或手臂的部分由身体轮廓裁掉。
     if (!sleep || sleep.pawFold < 0.7) {
@@ -493,7 +634,7 @@ function drawHead(
   }
 
   ctx.fillStyle = ink;
-  if (!isBubu && !centered) oval(ctx, rightEarX, rightEarY, 16.6, 16.1, 0.35);
+  if (!isBubu && !centered) oval(ctx, rightEarX, rightEarY, 16.6, 16.1, 0.35 + earTilt);
   if (holidayHat) drawHolidayHat(ctx, holidayHat);
   if (rub.amount < 1) {
     ctx.save();
@@ -524,11 +665,18 @@ function drawHead(
     } else if (boba) {
       drawBobaEye(ctx, 84.5, centered ? 109 : 108.5, boba.blink, boba.suck);
       drawBobaEye(ctx, 137.5, centered ? 109 : 109.5, boba.blink, boba.suck);
+    } else if (cola) {
+      drawColaEye(ctx, 84.5, centered ? 109 : 108.5, cola.blink, cola.suck * 1.55);
+      drawColaEye(ctx, 137.5, centered ? 109 : 109.5, cola.blink, -cola.suck * 1.55);
+    } else if (eatPose) {
+      drawNoodleEye(ctx, 84.5, centered ? 109 : 108.5, eatPose.blink);
+      drawNoodleEye(ctx, 137.5, centered ? 109 : 109.5, eatPose.blink);
     } else {
       oval(ctx, 84.5, centered ? 109 : 108.5, centered ? 7 : 6.9, 7.2);
       oval(ctx, 137.5, centered ? 109 : 109.5, centered ? 7 : 7.1, 7.2);
     }
     if (phone && phone.browAlpha > 0.01) drawPhoneBrows(ctx, phone.browAlpha);
+    if (cola && cola.browAlpha > 0.01) drawColaBrows(ctx, cola.browAlpha, cola.suck);
     if (whistle) {
       drawWhistleMouth(ctx, smile, whistle);
     } else if (nosePick) {
@@ -543,7 +691,8 @@ function drawHead(
       drawSleepMouth(ctx, sleep.sleepMouth, sleep.mouthScale);
     } else if (tea) {
       drawTeaMouth(ctx, tea.mouthMode, tea.mouthBlend, smile);
-    } else if (!boba || boba.mouthLatch < 0.5) {
+    } else if ((!boba || boba.mouthLatch < 0.5) && (!cola || cola.mouthLatch < 0.45)
+      && (!eatPose || eatPose.mouthLatch < 0.45)) {
       ctx.stroke(smile);
     }
     ctx.restore();
@@ -884,9 +1033,15 @@ export function drawBearScene(
   const phone = deskIdle?.kind === 'phone' ? deskIdle.pose : null;
   const tea = deskIdle?.kind === 'tea' ? deskIdle.pose : null;
   const boba = deskIdle?.kind === 'boba' ? deskIdle.pose : null;
+  const cola = deskIdle?.kind === 'cola' ? deskIdle.pose : null;
+  const noodle = deskIdle?.kind === 'noodle' ? deskIdle.pose : null;
+  const drumstick = deskIdle?.kind === 'drumstick' ? deskIdle.pose : null;
+  const cookie = deskIdle?.kind === 'cookie' ? deskIdle.pose : null;
+  const snack = cola ?? noodle ?? drumstick ?? cookie;
   const sleep = deskIdle?.kind === 'sleep' ? deskIdle.pose : null;
   const nosePick = deskIdle?.kind === 'nosePick' ? deskIdle.pose : null;
-  const idleBusy = phone ? phone.pawBlend : tea ? tea.armReach : boba ? boba.armReach : sleep ? sleep.pawFold : 0;
+  const idleBusy = phone ? phone.pawBlend : tea ? tea.armReach : boba ? boba.armReach
+    : snack ? snack.armReach : sleep ? sleep.pawFold : 0;
   const pawFree = 1 - idleBusy;
   const leftReach = smoothStep(leftMotion?.swing ?? 0) * pawFree;
   // 抠鼻的爪子收回来时，画面右侧的爪子才逐渐接过按键。
@@ -948,11 +1103,20 @@ export function drawBearScene(
     ctx.save();
     ctx.globalAlpha *= 1 - seatBlend;
     if (torsoDx !== 0 || torsoDy !== 0) ctx.translate(torsoDx, torsoDy);
-    const localBodies: Path2D[] | undefined = character === '布布' || (character === '一二' && rub.amount > 0)
+    const localBodies: Path2D[] | undefined = character === '布布' || (character === '一二' && (rub.amount > 0 || noodle))
       ? [] : undefined;
     if (sleep && sleep.pawFold > 0.005) {
       const torso = drawSleepTorsoAndLeftArm(ctx, sleep);
       localBodies?.push(torso);
+    } else if (noodle && noodle.armReach > 0.005) {
+      localBodies?.push(drawNoodleTorso(ctx, noodle.armReach));
+      const restFade = 1 - smoothStep(noodle.armReach / 0.42);
+      if (restFade > 0.01) {
+        ctx.save();
+        ctx.globalAlpha *= restFade;
+        drawPaws(ctx, left, right, false, shoulderOverlap, localBodies);
+        ctx.restore();
+      }
     } else {
       const restFade = phone ? 1 - phone.pawBlend : 1;
       const torso = drawTorso(ctx, left, right, neckLift, shoulderOverlap, restFade);
@@ -994,7 +1158,7 @@ export function drawBearScene(
   const collarVis = sleep ? 1 - smoothStep((sleep.sleepPose - 0.55) / 0.30) : 1;
   if (character === '一二' && collarVis > 0.01) {
     ctx.save();
-    if (rub.amount > 0 && bodyPaths) {
+    if ((rub.amount > 0 || noodle) && bodyPaths) {
       const collarClip = new Path2D();
       for (const path of bodyPaths) collarClip.addPath(path);
       ctx.clip(collarClip);
@@ -1071,6 +1235,14 @@ export function drawBearScene(
     drawTeaMugAndArms(ctx, character, tea, bearToScene);
   } else if (boba) {
     drawBobaCupAndArms(ctx, character, boba, head.transform, bearToScene);
+  } else if (cola) {
+    drawColaOverlay(ctx, character, cola, head.transform, bearToScene);
+  } else if (noodle) {
+    drawNoodleCupAndArms(ctx, character, noodle, head.transform, bearToScene);
+  } else if (drumstick) {
+    drawDrumstickOverlay(ctx, character, drumstick, head.transform, bearToScene);
+  } else if (cookie) {
+    drawCookieOverlay(ctx, character, cookie, head.transform, bearToScene);
   } else if (sleep) {
     drawRightFoldedForearm(ctx, character, sleep, torsoDx, torsoDy, bearToScene);
     // 用原头轮廓在颈肩交界处精准重描右脸颊下沿，避免右脸边缘露白点或双线。

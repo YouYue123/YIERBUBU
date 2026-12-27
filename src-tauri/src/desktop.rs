@@ -37,29 +37,45 @@ pub enum Character {
 pub enum SceneChoice {
     #[default]
     Auto,
-    Singapore,
-    Bali,
     Shanghai,
     Beijing,
     HongKong,
+    Xian,
+    Nanjing,
+    Changbaishan,
+    Singapore,
+    KualaLumpur,
+    Phuket,
+    Bali,
     Tokyo,
     Sydney,
     Paris,
+    Geneva,
+    Lucerne,
+    Zermatt,
     SanFrancisco,
     Off,
 }
 
 impl SceneChoice {
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 19] = [
         Self::Auto,
-        Self::Singapore,
-        Self::Bali,
         Self::Shanghai,
         Self::Beijing,
         Self::HongKong,
+        Self::Xian,
+        Self::Nanjing,
+        Self::Changbaishan,
+        Self::Singapore,
+        Self::KualaLumpur,
+        Self::Phuket,
+        Self::Bali,
         Self::Tokyo,
         Self::Sydney,
         Self::Paris,
+        Self::Geneva,
+        Self::Lucerne,
+        Self::Zermatt,
         Self::SanFrancisco,
         Self::Off,
     ];
@@ -68,14 +84,22 @@ impl SceneChoice {
     fn id(self) -> &'static str {
         match self {
             Self::Auto => "auto",
-            Self::Singapore => "singapore",
-            Self::Bali => "bali",
             Self::Shanghai => "shanghai",
             Self::Beijing => "beijing",
             Self::HongKong => "hongkong",
+            Self::Xian => "xian",
+            Self::Nanjing => "nanjing",
+            Self::Changbaishan => "changbaishan",
+            Self::Singapore => "singapore",
+            Self::KualaLumpur => "kualalumpur",
+            Self::Phuket => "phuket",
+            Self::Bali => "bali",
             Self::Tokyo => "tokyo",
             Self::Sydney => "sydney",
             Self::Paris => "paris",
+            Self::Geneva => "geneva",
+            Self::Lucerne => "lucerne",
+            Self::Zermatt => "zermatt",
             Self::SanFrancisco => "sanfrancisco",
             Self::Off => "off",
         }
@@ -85,14 +109,22 @@ impl SceneChoice {
     fn label(self) -> &'static str {
         match self {
             Self::Auto => "按所在城市",
-            Self::Singapore => "新加坡",
-            Self::Bali => "巴厘岛",
             Self::Shanghai => "上海",
             Self::Beijing => "北京",
             Self::HongKong => "香港",
+            Self::Xian => "西安",
+            Self::Nanjing => "南京",
+            Self::Changbaishan => "长白山",
+            Self::Singapore => "新加坡",
+            Self::KualaLumpur => "吉隆坡",
+            Self::Phuket => "普吉岛",
+            Self::Bali => "巴厘岛",
             Self::Tokyo => "东京",
             Self::Sydney => "悉尼",
             Self::Paris => "巴黎",
+            Self::Geneva => "日内瓦",
+            Self::Lucerne => "琉森",
+            Self::Zermatt => "采尔马特",
             Self::SanFrancisco => "旧金山",
             Self::Off => "关闭",
         }
@@ -775,6 +807,10 @@ pub fn flush_settings(app: &AppHandle) {
 pub enum IdleKind {
     Tea,
     Boba,
+    Cola,
+    Noodle,
+    Drumstick,
+    Cookie,
     Stretch,
     Whistle,
     Makeup,
@@ -786,9 +822,15 @@ pub enum IdleKind {
 
 #[cfg(any(windows, target_os = "macos"))]
 impl IdleKind {
-    const SHORT: [Self; 6] = [
+    const SNACKS: [Self; 6] = [
         Self::Tea,
         Self::Boba,
+        Self::Cola,
+        Self::Noodle,
+        Self::Drumstick,
+        Self::Cookie,
+    ];
+    const SHORT: [Self; 4] = [
         Self::Stretch,
         Self::Whistle,
         Self::Makeup,
@@ -800,6 +842,10 @@ impl IdleKind {
         match self {
             Self::Tea => "tea",
             Self::Boba => "boba",
+            Self::Cola => "cola",
+            Self::Noodle => "noodle",
+            Self::Drumstick => "drumstick",
+            Self::Cookie => "cookie",
             Self::Stretch => "stretch",
             Self::Whistle => "whistle",
             Self::Makeup => "makeup",
@@ -814,6 +860,10 @@ impl IdleKind {
         match self {
             Self::Tea => "喝热茶",
             Self::Boba => "喝珍珠奶茶",
+            Self::Cola => "喝可乐",
+            Self::Noodle => "吃泡面",
+            Self::Drumstick => "啃鸡腿",
+            Self::Cookie => "吃饼干",
             Self::Stretch => "伸懒腰",
             Self::Whistle => "吹口哨",
             Self::Makeup => "补妆",
@@ -833,8 +883,9 @@ impl IdleKind {
     }
 
     fn from_name(name: &str) -> Option<Self> {
-        Self::SHORT
+        Self::SNACKS
             .into_iter()
+            .chain(Self::SHORT)
             .chain(Self::LONG)
             .find(|kind| kind.name() == name)
     }
@@ -872,6 +923,10 @@ fn build_pet_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let visit_menu = visit_menu.build()?;
     let item_id = |kind: IdleKind| format!("{IDLE_ITEM_PREFIX}{}", kind.name());
     let mut idle_menu = SubmenuBuilder::new(app, "待机动作");
+    for kind in IdleKind::SNACKS {
+        idle_menu = idle_menu.text(item_id(kind), kind.label());
+    }
+    idle_menu = idle_menu.separator();
     for kind in IdleKind::SHORT.into_iter().filter(|kind| kind.available_for(character)) {
         idle_menu = idle_menu.text(item_id(kind), kind.label());
     }
@@ -894,7 +949,8 @@ fn build_pet_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             .checked(choice == current_scene)
             .build(app)?;
         scene_menu = scene_menu.item(&item);
-        if choice == SceneChoice::Auto {
+        // 地点多，按地区分段。
+        if matches!(choice, SceneChoice::Auto | SceneChoice::Changbaishan | SceneChoice::Sydney) {
             scene_menu = scene_menu.separator();
         }
     }

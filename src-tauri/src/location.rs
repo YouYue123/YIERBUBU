@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 use tauri::AppHandle;
 
 /// 已经画好的城市场景：(id, 纬度, 经度, 半径 km)。id 要和前端 `SceneId` 一致。
-const SCENES: [(&str, f64, f64, f64); 9] = [
+const SCENES: [(&str, f64, f64, f64); 17] = [
     ("singapore", 1.3521, 103.8198, 60.0),
     ("bali", -8.4095, 115.1889, 80.0),
     ("shanghai", 31.2304, 121.4737, 80.0),
@@ -15,6 +15,14 @@ const SCENES: [(&str, f64, f64, f64); 9] = [
     ("sydney", -33.8688, 151.2093, 80.0),
     ("paris", 48.8566, 2.3522, 60.0),
     ("sanfrancisco", 37.7749, -122.4194, 80.0),
+    ("xian", 34.3416, 108.9398, 80.0),
+    ("nanjing", 32.0603, 118.7969, 80.0),
+    ("changbaishan", 42.0056, 128.0550, 100.0),
+    ("zermatt", 46.0207, 7.7491, 40.0),
+    ("geneva", 46.2044, 6.1432, 50.0),
+    ("lucerne", 47.0502, 8.3093, 50.0),
+    ("phuket", 7.8804, 98.3923, 80.0),
+    ("kualalumpur", 3.1390, 101.6869, 70.0),
 ];
 
 static APP: OnceLock<AppHandle> = OnceLock::new();
@@ -86,6 +94,14 @@ mod tests {
         assert_eq!(nearest_scene(31.2397, 121.4998), Some("shanghai")); // The Bund
         assert_eq!(nearest_scene(22.2783, 114.1747), Some("hongkong")); // Wan Chai
         assert_eq!(nearest_scene(37.3382, -121.8863), Some("sanfrancisco")); // San Jose
+        assert_eq!(nearest_scene(34.4471, 108.7516), Some("xian")); // Xianyang airport
+        assert_eq!(nearest_scene(32.0584, 118.8481), Some("nanjing")); // Sun Yat-sen Mausoleum
+        assert_eq!(nearest_scene(42.0670, 127.6020), Some("changbaishan")); // Changbaishan airport
+        assert_eq!(nearest_scene(45.9766, 7.6585), Some("zermatt")); // Matterhorn
+        assert_eq!(nearest_scene(46.2370, 6.1090), Some("geneva")); // Geneva airport
+        assert_eq!(nearest_scene(47.3769, 8.5417), Some("lucerne")); // Zurich is close enough
+        assert_eq!(nearest_scene(8.1132, 98.3169), Some("phuket")); // Phuket airport
+        assert_eq!(nearest_scene(2.7456, 101.7072), Some("kualalumpur")); // KLIA
         assert_eq!(nearest_scene(51.5074, -0.1278), None); // London, not drawn yet
     }
 }

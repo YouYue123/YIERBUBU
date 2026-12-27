@@ -2,8 +2,15 @@
 // 纯 Canvas 2D 矢量，无位图、无离屏 canvas；坐标系与主场景相同（600×500）。
 
 import { ink } from './bearScene';
+import {
+  drawChangbaishan, drawGeneva, drawKualaLumpur, drawLucerne, drawNanjing, drawPhuket, drawXian, drawZermatt,
+} from './travelScenes';
 
-export const sceneIds = ['singapore', 'bali', 'shanghai', 'beijing', 'hongkong', 'tokyo', 'sydney', 'paris', 'sanfrancisco'] as const;
+export const sceneIds = [
+  'shanghai', 'beijing', 'hongkong', 'xian', 'nanjing', 'changbaishan',
+  'singapore', 'kualalumpur', 'phuket', 'bali', 'tokyo', 'sydney',
+  'paris', 'geneva', 'lucerne', 'zermatt', 'sanfrancisco',
+] as const;
 export type SceneId = typeof sceneIds[number];
 export type SceneChoice = 'auto' | SceneId | 'off';
 
@@ -17,12 +24,22 @@ export const sceneLabels: Record<SceneId, string> = {
   sydney: '悉尼',
   paris: '巴黎',
   sanfrancisco: '旧金山',
+  xian: '西安',
+  nanjing: '南京',
+  changbaishan: '长白山',
+  zermatt: '采尔马特',
+  geneva: '日内瓦',
+  lucerne: '琉森',
+  phuket: '普吉岛',
+  kualalumpur: '吉隆坡',
 };
 
 // 定位不可用时按系统时区猜城市（同一时区多座城市时取最常见的那座）。
 const timeZoneScenes: Record<string, SceneId> = {
   'Asia/Singapore': 'singapore',
   'Asia/Makassar': 'bali',
+  'Asia/Kuala_Lumpur': 'kualalumpur',
+  'Asia/Bangkok': 'phuket',
   'Asia/Shanghai': 'shanghai',
   'Asia/Chongqing': 'shanghai',
   'Asia/Hong_Kong': 'hongkong',
@@ -31,12 +48,13 @@ const timeZoneScenes: Record<string, SceneId> = {
   'Australia/Sydney': 'sydney',
   'Australia/Melbourne': 'sydney',
   'Europe/Paris': 'paris',
+  'Europe/Zurich': 'lucerne',
   'America/Los_Angeles': 'sanfrancisco',
 };
 
 export type DayPart = 'dawn' | 'day' | 'dusk' | 'night';
 
-interface Palette {
+export interface Palette {
   skyTop: string;
   skyBottom: string;
   far: string;
@@ -52,6 +70,8 @@ const palettes: Record<DayPart, Palette> = {
   dusk: { skyTop: '#f39c8f', skyBottom: '#ffd59a', far: '#e5a596', building: '#fde9dc', water: '#e59f8f', ripple: '#ffe2c4', lit: true },
   night: { skyTop: '#1f2b57', skyBottom: '#43568f', far: '#36457a', building: '#56689e', water: '#26346a', ripple: '#7c8fd0', lit: true },
 };
+
+export const isNight = (palette: Palette): boolean => palette.skyTop === palettes.night.skyTop;
 
 const frameFill = '#f3e2cb';
 const frameShade = '#e2c9a8';
@@ -99,14 +119,17 @@ function archPath(left: number, right: number, top: number, bottom: number, radi
 
 const outerPath = archPath(frame.left, frame.right, frame.top, frame.bottom, frame.radius);
 const glassPath = archPath(frame.left + inset, frame.right - inset, frame.top + inset, frame.bottom - inset, frame.radius - inset);
-const glass = { left: frame.left + inset, right: frame.right - inset, top: frame.top + inset, bottom: frame.bottom - inset };
-const waterline = 204;
+export const glass = { left: frame.left + inset, right: frame.right - inset, top: frame.top + inset, bottom: frame.bottom - inset };
+export const waterline = 204;
 
 /** 窗框与玻璃的位置，供节日装饰对齐。 */
 export const windowGeometry = { frame, glass } as const;
 
-/** 节日等额外布置：glass 画在玻璃内（已裁剪），frame 画在窗框和窗台之上。 */
+/** 节日等额外布置：sky 画在天空上、地标之后；glass 画在玻璃内（已裁剪），frame 画在窗框和窗台之上。 */
 export interface WindowDecor {
+  /** 夜里不画平常的弯月（中秋换成满月）。 */
+  hideMoon?: boolean;
+  sky?: (ctx: CanvasRenderingContext2D, part: DayPart) => void;
   glass?: (ctx: CanvasRenderingContext2D, part: DayPart) => void;
   frame?: (ctx: CanvasRenderingContext2D, part: DayPart) => void;
 }
@@ -139,7 +162,8 @@ export function drawSceneBackdrop(ctx: CanvasRenderingContext2D, scene: SceneId,
   ctx.fillStyle = sky;
   ctx.fillRect(glass.left, glass.top, glass.right - glass.left, glass.bottom - glass.top);
 
-  drawSkyDetails(ctx, part);
+  drawSkyDetails(ctx, part, decor?.hideMoon);
+  decor?.sky?.(ctx, part);
   cityPainters[scene](ctx, palette);
   decor?.glass?.(ctx, part);
   ctx.restore();
@@ -176,7 +200,7 @@ export function drawSceneBackdrop(ctx: CanvasRenderingContext2D, scene: SceneId,
   ctx.restore();
 }
 
-function drawSkyDetails(ctx: CanvasRenderingContext2D, part: DayPart): void {
+function drawSkyDetails(ctx: CanvasRenderingContext2D, part: DayPart, hideMoon = false): void {
   if (part === 'night') {
     ctx.fillStyle = '#fff6d8';
     for (const [x, y, r] of stars) {
@@ -184,6 +208,7 @@ function drawSkyDetails(ctx: CanvasRenderingContext2D, part: DayPart): void {
       ctx.arc(x, y, r, 0, Math.PI * 2);
       ctx.fill();
     }
+    if (hideMoon) return;
     // 弯月
     ctx.beginPath();
     ctx.arc(170, 94, 11, 0, Math.PI * 2);
@@ -232,7 +257,7 @@ function drawSingapore(ctx: CanvasRenderingContext2D, palette: Palette): void {
 }
 
 /** 水面：海湾 / 江面，夜里带灯光倒影。 */
-function drawBay(ctx: CanvasRenderingContext2D, palette: Palette, lightXs: readonly number[], line = waterline): void {
+export function drawBay(ctx: CanvasRenderingContext2D, palette: Palette, lightXs: readonly number[], line = waterline): void {
   ctx.fillStyle = palette.water;
   ctx.fillRect(glass.left, line, glass.right - glass.left, glass.bottom - line);
   ctx.strokeStyle = ink;
@@ -437,7 +462,7 @@ function drawOrchid(ctx: CanvasRenderingContext2D, x: number, sill: number): voi
 // —— 其他城市 ——————————————————————————————————————————————
 
 /** 描边填色的小工具：先填色再用深棕描边。 */
-function paint(ctx: CanvasRenderingContext2D, fill: string, build: (path: Path2D) => void, width = 2.2): void {
+export function paint(ctx: CanvasRenderingContext2D, fill: string, build: (path: Path2D) => void, width = 2.2): void {
   const path = new Path2D();
   build(path);
   ctx.fillStyle = fill;
@@ -448,12 +473,12 @@ function paint(ctx: CanvasRenderingContext2D, fill: string, build: (path: Path2D
 }
 
 /** 楼身上一排排小窗：白天淡蓝，傍晚和夜里亮灯。 */
-function windows(ctx: CanvasRenderingContext2D, palette: Palette, x: number, top: number, width: number, bottom: number, step = 10): void {
+export function windows(ctx: CanvasRenderingContext2D, palette: Palette, x: number, top: number, width: number, bottom: number, step = 10): void {
   ctx.fillStyle = palette.lit ? '#ffd879' : '#cfe3ee';
   for (let y = top; y < bottom - 4; y += step) ctx.fillRect(x, y, width, 3);
 }
 
-function farSkyline(ctx: CanvasRenderingContext2D, palette: Palette, line = waterline): void {
+export function farSkyline(ctx: CanvasRenderingContext2D, palette: Palette, line = waterline): void {
   ctx.fillStyle = palette.far;
   for (const [x, width, height] of skyline) {
     ctx.beginPath();
@@ -516,7 +541,7 @@ function drawShanghai(ctx: CanvasRenderingContext2D, palette: Palette): void {
 }
 
 function drawBeijing(ctx: CanvasRenderingContext2D, palette: Palette): void {
-  const red = palette.lit && palette.skyTop === palettes.night.skyTop ? '#9e3a33' : '#c94b3c';
+  const red = isNight(palette) ? '#9e3a33' : '#c94b3c';
   const gold = '#f2c14e';
   // 远处胡同灰瓦
   ctx.fillStyle = palette.far;
@@ -571,7 +596,7 @@ function drawBeijing(ctx: CanvasRenderingContext2D, palette: Palette): void {
 
 function drawHongKong(ctx: CanvasRenderingContext2D, palette: Palette): void {
   // 太平山
-  const night = palette.skyTop === palettes.night.skyTop;
+  const night = isNight(palette);
   paint(ctx, night ? '#2f4a63' : palette.lit ? '#c9907e' : '#8fc293', (p) => {
     p.moveTo(glass.left - 2, waterline);
     p.lineTo(glass.left - 2, 136);
@@ -625,7 +650,7 @@ function drawHongKong(ctx: CanvasRenderingContext2D, palette: Palette): void {
 }
 
 function drawTokyo(ctx: CanvasRenderingContext2D, palette: Palette): void {
-  const night = palette.skyTop === palettes.night.skyTop;
+  const night = isNight(palette);
   // 富士山
   paint(ctx, night ? '#3b4a7c' : palette.lit ? '#b98fa6' : '#8fa9d9', (p) => {
     p.moveTo(glass.left - 2, 196);
@@ -781,7 +806,7 @@ function drawParis(ctx: CanvasRenderingContext2D, palette: Palette): void {
 }
 
 function drawSanFrancisco(ctx: CanvasRenderingContext2D, palette: Palette): void {
-  const night = palette.skyTop === palettes.night.skyTop;
+  const night = isNight(palette);
   // 马林岬角的山
   paint(ctx, night ? '#2f3f62' : palette.lit ? '#c49a86' : '#a9c08f', (p) => {
     p.moveTo(glass.left - 2, waterline);
@@ -875,8 +900,28 @@ function drawMeru(ctx: CanvasRenderingContext2D, palette: Palette, x: number, ba
   ctx.stroke();
 }
 
+/** 椰子树：树干从树冠往 side 一侧弯下去落地。 */
+export function drawPalm(ctx: CanvasRenderingContext2D, palette: Palette, crownX: number, crownY: number, side: 1 | -1): void {
+  paint(ctx, '#a9764f', (p) => {
+    p.moveTo(crownX + side * 12, crownY + 82);
+    p.quadraticCurveTo(crownX + side * 12, crownY + 34, crownX - side * 2, crownY);
+    p.lineTo(crownX + side * 3, crownY);
+    p.quadraticCurveTo(crownX + side * 19, crownY + 34, crownX + side * 20, crownY + 82);
+    p.closePath();
+  }, 1.8);
+  for (const [dx, dy] of [[-28, 12], [28, 14], [-25, -8], [26, -7], [-8, -22], [13, -20]] as const) {
+    paint(ctx, isNight(palette) ? '#3f7d62' : '#69b56c', (p) => {
+      p.moveTo(crownX, crownY);
+      p.quadraticCurveTo(crownX + dx * 0.5, crownY + dy - 13, crownX + dx, crownY + dy);
+      p.quadraticCurveTo(crownX + dx * 0.5, crownY + dy - 4, crownX, crownY);
+      p.closePath();
+    }, 1.5);
+  }
+  for (const dx of [-3, 4]) paint(ctx, '#8a5a3c', (p) => p.arc(crownX + dx, crownY + 3, 3, 0, Math.PI * 2), 1.4);
+}
+
 function drawBali(ctx: CanvasRenderingContext2D, palette: Palette): void {
-  const night = palette.skyTop === palettes.night.skyTop;
+  const night = isNight(palette);
   // 阿贡火山
   paint(ctx, night ? '#34466f' : palette.lit ? '#b98592' : '#8fb5b8', (p) => {
     p.moveTo(glass.left - 2, 182);
@@ -909,24 +954,7 @@ function drawBali(ctx: CanvasRenderingContext2D, palette: Palette): void {
     p.lineTo(glass.right + 2, glass.bottom + 2);
     p.closePath();
   }, 1.8);
-  const crownX = 168;
-  const crownY = 142;
-  paint(ctx, '#a9764f', (p) => {
-    p.moveTo(180, 224);
-    p.quadraticCurveTo(180, 176, crownX - 2, crownY);
-    p.lineTo(crownX + 3, crownY);
-    p.quadraticCurveTo(187, 176, 188, 224);
-    p.closePath();
-  }, 1.8);
-  for (const [dx, dy] of [[-28, 12], [28, 14], [-25, -8], [26, -7], [-8, -22], [13, -20]] as const) {
-    paint(ctx, night ? '#3f7d62' : '#69b56c', (p) => {
-      p.moveTo(crownX, crownY);
-      p.quadraticCurveTo(crownX + dx * 0.5, crownY + dy - 13, crownX + dx, crownY + dy);
-      p.quadraticCurveTo(crownX + dx * 0.5, crownY + dy - 4, crownX, crownY);
-      p.closePath();
-    }, 1.5);
-  }
-  for (const dx of [-3, 4]) paint(ctx, '#8a5a3c', (p) => p.arc(crownX + dx, crownY + 3, 3, 0, Math.PI * 2), 1.4);
+  drawPalm(ctx, palette, 168, 142, 1);
   // 蜘蛛船（jukung）
   paint(ctx, '#ff9b6b', (p) => {
     p.moveTo(79, 222);
@@ -953,4 +981,12 @@ const cityPainters: Record<SceneId, (ctx: CanvasRenderingContext2D, palette: Pal
   sydney: drawSydney,
   paris: drawParis,
   sanfrancisco: drawSanFrancisco,
+  xian: drawXian,
+  nanjing: drawNanjing,
+  changbaishan: drawChangbaishan,
+  zermatt: drawZermatt,
+  geneva: drawGeneva,
+  lucerne: drawLucerne,
+  phuket: drawPhuket,
+  kualalumpur: drawKualaLumpur,
 };
