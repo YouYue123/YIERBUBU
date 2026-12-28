@@ -44,6 +44,7 @@ pub enum SceneChoice {
     HongKong,
     Xian,
     Nanjing,
+    Maanshan,
     Changbaishan,
     Singapore,
     KualaLumpur,
@@ -60,13 +61,14 @@ pub enum SceneChoice {
 }
 
 impl SceneChoice {
-    const ALL: [Self; 19] = [
+    const ALL: [Self; 20] = [
         Self::Auto,
         Self::Shanghai,
         Self::Beijing,
         Self::HongKong,
         Self::Xian,
         Self::Nanjing,
+        Self::Maanshan,
         Self::Changbaishan,
         Self::Singapore,
         Self::KualaLumpur,
@@ -91,6 +93,7 @@ impl SceneChoice {
             Self::HongKong => "hongkong",
             Self::Xian => "xian",
             Self::Nanjing => "nanjing",
+            Self::Maanshan => "maanshan",
             Self::Changbaishan => "changbaishan",
             Self::Singapore => "singapore",
             Self::KualaLumpur => "kualalumpur",
@@ -116,6 +119,7 @@ impl SceneChoice {
             Self::HongKong => "香港",
             Self::Xian => "西安",
             Self::Nanjing => "南京",
+            Self::Maanshan => "马鞍山",
             Self::Changbaishan => "长白山",
             Self::Singapore => "新加坡",
             Self::KualaLumpur => "吉隆坡",
@@ -933,6 +937,7 @@ const SCENE_COUNTRIES: [(&str, &[SceneChoice]); 10] = [
             SceneChoice::HongKong,
             SceneChoice::Xian,
             SceneChoice::Nanjing,
+            SceneChoice::Maanshan,
             SceneChoice::Changbaishan,
         ],
     ),

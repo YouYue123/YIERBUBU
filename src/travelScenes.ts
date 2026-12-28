@@ -1,4 +1,4 @@
-// 去过的地方：西安、南京、长白山、采尔马特、日内瓦、琉森、普吉岛、吉隆坡。
+// 去过的地方：西安、南京、马鞍山、长白山、采尔马特、日内瓦、琉森、普吉岛、吉隆坡。
 // 窗户右侧约四分之一会被角色的头挡住，地标都画在 x < 155 的范围里。
 
 import { ink } from './bearScene';
@@ -229,6 +229,115 @@ export function drawNanjing(ctx: Ctx, palette: Palette): void {
     ]), 1.2);
     ctx.restore();
   }
+}
+
+/** 马鞍山：长江边的采石矶，翠螺山顶立着三台阁；江上是李白的小船，夜里能捞到月亮。 */
+export function drawMaanshan(ctx: Ctx, palette: Palette): void {
+  const shore = 200;
+  // 对岸那座马鞍形的山，城市因它得名
+  paint(ctx, palette.far, (p) => {
+    p.moveTo(86, shore + 2);
+    p.quadraticCurveTo(100, 160, 113, 159);
+    p.quadraticCurveTo(120, 159, 126, 171);
+    p.quadraticCurveTo(136, 181, 147, 169);
+    p.quadraticCurveTo(156, 153, 167, 155);
+    p.quadraticCurveTo(184, 160, glass.right + 3, 184);
+    p.lineTo(glass.right + 3, shore + 2);
+    p.closePath();
+  }, 1.6);
+  drawBay(ctx, palette, [], shore);
+  // 三台阁：五层方阁，琉璃瓦、飞檐翘角
+  const wall = tone(palette, '#f8eee0', '#f8dcc4', '#8a94c2');
+  const red = isNight(palette) ? '#9e3a33' : '#c94b3c';
+  const tile = tone(palette, '#f0b64a', '#e09a4c', '#a8824e');
+  const x = 68;
+  let y = 158;
+  for (let tier = 0; tier < 5; tier++) {
+    const half = 19 - tier * 2.4;
+    const height = 10 - tier * 0.5;
+    paint(ctx, wall, (p) => p.rect(x - half, y - height, half * 2, height), 1.6);
+    ctx.fillStyle = palette.lit ? '#ffd879' : '#8a5a45';
+    for (const wx of [-0.5, 0, 0.5]) ctx.fillRect(x + wx * half - 1.8, y - height + 2.5, 3.6, height - 4);
+    ctx.fillStyle = red;
+    for (const px of [-half + 1, half - 3]) ctx.fillRect(x + px, y - height + 1, 2, height - 2);
+    y -= height;
+    if (tier < 4) eave(ctx, tile, x, half + 2, y - 5, 6, 1.6);
+    y -= 5;
+  }
+  // 攒尖顶和宝顶
+  paint(ctx, tile, (p) => {
+    p.moveTo(x - 17, y + 6);
+    p.quadraticCurveTo(x - 6, y + 2, x, y - 10);
+    p.quadraticCurveTo(x + 6, y + 2, x + 17, y + 6);
+    p.closePath();
+  }, 1.8);
+  paint(ctx, '#f2c14e', (p) => p.ellipse(x, y - 12, 2.2, 3.4, 0, 0, Math.PI * 2), 1.3);
+  // 临江的石壁
+  const rock = tone(palette, '#cdb9a0', '#c79c84', '#5d6590');
+  paint(ctx, rock, (p) => polygon(p, [
+    [glass.left - 3, glass.bottom + 3], [glass.left - 3, 172], [94, 168], [103, 178], [101, 190], [109, 199], [104, 212], [92, 219], [74, 224], [60, glass.bottom + 3],
+  ]));
+  line(ctx, 1.3, () => {
+    for (const points of [[[92, 181], [88, 193], [93, 204]], [[74, 187], [77, 200], [71, 213]], [[52, 192], [55, 206], [49, 220]]] as const) {
+      points.forEach(([px, py], index) => (index === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py)));
+    }
+  }, 'rgba(72,36,28,0.45)');
+  // 翠螺山的树
+  paint(ctx, tone(palette, '#7fbd83', '#9b9560', '#2f5f5c'), (p) => {
+    p.moveTo(glass.left - 3, 190);
+    p.lineTo(glass.left - 3, 160);
+    p.quadraticCurveTo(38, 149, 46, 158);
+    p.quadraticCurveTo(54, 148, 63, 157);
+    p.quadraticCurveTo(72, 149, 80, 157);
+    p.quadraticCurveTo(91, 152, 95, 164);
+    p.quadraticCurveTo(108, 168, 103, 180);
+    p.quadraticCurveTo(94, 187, 86, 180);
+    p.quadraticCurveTo(76, 191, 65, 183);
+    p.quadraticCurveTo(54, 194, 45, 186);
+    p.quadraticCurveTo(37, 195, glass.left - 3, 190);
+    p.closePath();
+  }, 1.8);
+  // 夜里江心的月影
+  if (isNight(palette)) {
+    ctx.fillStyle = '#fff0b8';
+    for (const [dy, half] of [[0, 4.5], [3.4, 7.5], [6.8, 6], [10.2, 3]] as const) {
+      ctx.beginPath();
+      ctx.roundRect(149 - half + (dy === 3.4 ? 1.5 : 0), 216 + dy, half * 2, 2.2, 1.1);
+      ctx.fill();
+    }
+  }
+  // 李白：白衣黑幞头，站在船头伸手捞月
+  const robe = tone(palette, '#ffffff', '#fff0e2', '#dfe4fa');
+  paint(ctx, robe, (p) => {
+    p.moveTo(117, 221);
+    p.quadraticCurveTo(117, 207, 123, 204);
+    p.quadraticCurveTo(130, 204, 131, 221);
+    p.closePath();
+  }, 1.6);
+  paint(ctx, robe, (p) => polygon(p, [[125, 206], [139, 207], [138, 213], [126, 212]]), 1.4);
+  paint(ctx, '#ffe3cf', (p) => p.arc(140, 209.5, 1.8, 0, Math.PI * 2), 1.1);
+  paint(ctx, '#ffe3cf', (p) => p.arc(124, 199, 5, 0, Math.PI * 2), 1.5);
+  paint(ctx, '#4b4450', (p) => {
+    p.moveTo(118.5, 197.5);
+    p.quadraticCurveTo(119, 190, 124, 190);
+    p.quadraticCurveTo(129, 191, 129, 197);
+    p.closePath();
+  }, 1.3);
+  ctx.fillStyle = ink;
+  ctx.beginPath();
+  ctx.arc(126.4, 199.6, 0.9, 0, Math.PI * 2);
+  ctx.fill();
+  // 小船和酒葫芦
+  paint(ctx, tone(palette, '#c98d5a', '#b97750', '#7c5f6e'), (p) => {
+    p.moveTo(94, 217);
+    p.quadraticCurveTo(116, 224, 140, 217);
+    p.quadraticCurveTo(136, 230, 124, 230);
+    p.lineTo(108, 230);
+    p.quadraticCurveTo(98, 230, 94, 217);
+    p.closePath();
+  }, 1.8);
+  paint(ctx, '#e8a04c', (p) => p.arc(108, 216.5, 3.6, 0, Math.PI * 2), 1.3);
+  paint(ctx, '#e8a04c', (p) => p.arc(108, 211.4, 2.2, 0, Math.PI * 2), 1.2);
 }
 
 /** 长白山：群峰环抱的天池，近处是岳桦林。 */

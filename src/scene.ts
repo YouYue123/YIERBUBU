@@ -3,11 +3,11 @@
 
 import { ink } from './bearScene';
 import {
-  drawChangbaishan, drawGeneva, drawKualaLumpur, drawLucerne, drawNanjing, drawPhuket, drawXian, drawZermatt,
+  drawChangbaishan, drawGeneva, drawKualaLumpur, drawLucerne, drawMaanshan, drawNanjing, drawPhuket, drawXian, drawZermatt,
 } from './travelScenes';
 
 export const sceneIds = [
-  'shanghai', 'beijing', 'hongkong', 'xian', 'nanjing', 'changbaishan',
+  'shanghai', 'beijing', 'hongkong', 'xian', 'nanjing', 'maanshan', 'changbaishan',
   'singapore', 'kualalumpur', 'phuket', 'bali', 'tokyo', 'sydney',
   'paris', 'geneva', 'lucerne', 'zermatt', 'sanfrancisco',
 ] as const;
@@ -26,6 +26,7 @@ export const sceneLabels: Record<SceneId, string> = {
   sanfrancisco: '旧金山',
   xian: '西安',
   nanjing: '南京',
+  maanshan: '马鞍山',
   changbaishan: '长白山',
   zermatt: '采尔马特',
   geneva: '日内瓦',
@@ -983,6 +984,7 @@ const cityPainters: Record<SceneId, (ctx: CanvasRenderingContext2D, palette: Pal
   sanfrancisco: drawSanFrancisco,
   xian: drawXian,
   nanjing: drawNanjing,
+  maanshan: drawMaanshan,
   changbaishan: drawChangbaishan,
   zermatt: drawZermatt,
   geneva: drawGeneva,

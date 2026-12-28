@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 use tauri::AppHandle;
 
 /// 已经画好的城市场景：(id, 纬度, 经度, 半径 km)。id 要和前端 `SceneId` 一致。
-const SCENES: [(&str, f64, f64, f64); 17] = [
+const SCENES: [(&str, f64, f64, f64); 18] = [
     ("singapore", 1.3521, 103.8198, 60.0),
     ("bali", -8.4095, 115.1889, 80.0),
     ("shanghai", 31.2304, 121.4737, 80.0),
@@ -17,6 +17,8 @@ const SCENES: [(&str, f64, f64, f64); 17] = [
     ("sanfrancisco", 37.7749, -122.4194, 80.0),
     ("xian", 34.3416, 108.9398, 80.0),
     ("nanjing", 32.0603, 118.7969, 80.0),
+    // 半径小一点，别把南京禄口机场一带也算进来。
+    ("maanshan", 31.6704, 118.5063, 30.0),
     ("changbaishan", 42.0056, 128.0550, 100.0),
     ("zermatt", 46.0207, 7.7491, 40.0),
     ("geneva", 46.2044, 6.1432, 50.0),
@@ -96,6 +98,9 @@ mod tests {
         assert_eq!(nearest_scene(37.3382, -121.8863), Some("sanfrancisco")); // San Jose
         assert_eq!(nearest_scene(34.4471, 108.7516), Some("xian")); // Xianyang airport
         assert_eq!(nearest_scene(32.0584, 118.8481), Some("nanjing")); // Sun Yat-sen Mausoleum
+        assert_eq!(nearest_scene(31.7420, 118.8620), Some("nanjing")); // Nanjing Lukou airport
+        assert_eq!(nearest_scene(31.6480, 118.4560), Some("maanshan")); // Caishiji
+        assert_eq!(nearest_scene(31.5710, 118.4980), Some("maanshan")); // Dangtu
         assert_eq!(nearest_scene(42.0670, 127.6020), Some("changbaishan")); // Changbaishan airport
         assert_eq!(nearest_scene(45.9766, 7.6585), Some("zermatt")); // Matterhorn
         assert_eq!(nearest_scene(46.2370, 6.1090), Some("geneva")); // Geneva airport
