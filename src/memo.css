@@ -1,0 +1,242 @@
+:root {
+  color-scheme: light;
+  background: #f7f2ef;
+  color: #432c25;
+  font: 15px/1.45 system-ui, "Microsoft YaHei", sans-serif;
+}
+
+[hidden] { display: none !important; }
+
+body {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  margin: 0;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+button {
+  padding: 4px 10px;
+  border: 1px solid #e3d4cd;
+  border-radius: 7px;
+  background: #f3e8e0;
+  color: inherit;
+  font: inherit;
+}
+
+textarea:focus-visible,
+button:focus-visible,
+#recipient input:focus-visible + span {
+  outline: 2px solid #70493d;
+  outline-offset: 2px;
+}
+
+header { padding: 14px 18px 12px; }
+h1 { margin: 0; font-size: 19px; }
+
+#book-status {
+  margin: 2px 0 0;
+  color: #725347;
+  font-size: 13px;
+}
+
+#filters {
+  display: flex;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+#filters button[aria-pressed="true"] {
+  border-color: #70493d;
+  background: #70493d;
+  color: #fffaf7;
+}
+
+main {
+  flex: 1;
+  min-height: 0;
+  padding: 4px 18px 14px;
+  overflow-y: auto;
+}
+
+#memos {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+#memos li {
+  padding: 9px 12px 8px;
+  border: 2px solid #48241c;
+  border-radius: 3px;
+  color: #48241c;
+}
+
+#memos .mine { background: #ffe680; }
+#memos .theirs { background: #ffd0d6; }
+
+.card-head,
+.card-foot {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+}
+
+.face {
+  flex: none;
+  width: 30px;
+  height: 25px;
+}
+
+.route { font-weight: 700; }
+
+.new {
+  padding: 0 6px;
+  border-radius: 8px;
+  background: #b3323f;
+  color: #fff;
+  font-size: 12px;
+}
+
+.delete {
+  margin: 0 -8px 0 auto;
+  padding: 2px 8px;
+  border-color: transparent;
+  background: transparent;
+  font-size: 13px;
+}
+
+.delete:hover { background: rgba(255, 255, 255, 0.55); }
+
+.text {
+  margin: 6px 0;
+  font: 700 17px/1.4 ui-rounded, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.card-foot {
+  justify-content: space-between;
+  color: #664335;
+  font-size: 12px;
+}
+
+#empty {
+  margin: 48px 0;
+  color: #725347;
+  text-align: center;
+}
+
+footer {
+  position: relative;
+  padding: 12px 18px 14px;
+  border-top: 1px solid #e3d4cd;
+}
+
+#undo-bar {
+  position: absolute;
+  right: 18px;
+  bottom: calc(100% + 10px);
+  left: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 8px 7px 14px;
+  border-radius: 8px;
+  background: #48241c;
+  color: #fffaf7;
+  visibility: hidden;
+}
+
+#undo-bar.shown { visibility: visible; }
+#undo { color: #48241c; }
+#undo:focus-visible { outline-color: #ffe680; }
+
+#recipient {
+  display: flex;
+  gap: 6px;
+  margin: 0 0 8px;
+  padding: 0;
+  border: 0;
+}
+
+#recipient input {
+  position: absolute;
+  opacity: 0;
+}
+
+#recipient span {
+  display: block;
+  padding: 3px 12px;
+  border: 1px solid #e3d4cd;
+  border-radius: 14px;
+}
+
+#recipient input:checked + span {
+  border-color: #70493d;
+  background: #70493d;
+  color: #fffaf7;
+}
+
+textarea {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  padding: 9px 12px;
+  border: 2px solid #48241c;
+  border-radius: 3px;
+  background: #fff7d1;
+  color: #48241c;
+  font: 700 16px/1.4 ui-rounded, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  resize: none;
+}
+
+textarea::placeholder { color: #8a6a3d; }
+
+.presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.presets button {
+  padding: 2px 8px;
+  font-size: 13px;
+}
+
+.send-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+#memo-status {
+  margin: 0;
+  color: #725347;
+  font-size: 13px;
+}
+
+#memo-status.error { color: #9c322e; }
+
+#memo-send {
+  flex: none;
+  padding: 6px 16px;
+  border-color: #70493d;
+  background: #70493d;
+  color: #fffaf7;
+}
+
+#memo-send:disabled { opacity: 0.55; }

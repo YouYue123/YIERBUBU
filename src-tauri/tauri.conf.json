@@ -38,17 +38,17 @@
       "center": true,
       "maximizable": false
     }, {
-      "label": "note",
-      "title": "给 TA 贴张便利贴",
-      "url": "note.html",
+      "label": "memo",
+      "title": "一二和布布 · 小本本",
+      "url": "memo.html",
       "create": false,
       "visible": false,
       "focus": false,
       "skipTaskbar": true,
-      "alwaysOnTop": true,
-      "width": 340,
-      "height": 330,
-      "resizable": false,
+      "width": 380,
+      "height": 620,
+      "minWidth": 320,
+      "minHeight": 420,
       "center": true,
       "maximizable": false
     }],
@@ -57,6 +57,10 @@
         "identifier": "desktop-pet",
         "windows": ["main"],
         "permissions": ["core:window:allow-start-dragging", "core:event:allow-listen", "core:event:allow-unlisten"]
+      }, {
+        "identifier": "memo-book",
+        "windows": ["memo"],
+        "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
       }]
     }
   },

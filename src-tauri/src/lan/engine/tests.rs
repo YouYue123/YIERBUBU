@@ -79,6 +79,8 @@ impl World {
         self.log[index]
             .iter()
             .filter_map(|output| match output {
+                // 本子里的 id 是随机的，比较时不看它。
+                Output::Incoming { action: Action::Note { text, .. }, .. } => Some(note(text)),
                 Output::Incoming { action, .. } => Some(action.clone()),
                 _ => None,
             })
@@ -97,7 +99,7 @@ impl World {
 }
 
 fn note(text: &str) -> Action {
-    Action::Note { text: text.into() }
+    Action::Note { id: None, text: text.into() }
 }
 
 #[test]
@@ -264,7 +266,7 @@ fn a_stranger_cannot_read_or_send() {
     peer.key = to_hex(&[7u8; 32]);
     stranger.config.id = world.pets[0].config.id.clone();
     stranger.config.peer = Some(Peer { id: world.pets[1].config.id.clone(), ..peer });
-    stranger.live = Some(Live { boot: world.pets[1].boot.clone(), addr: addr(1), seen: world.now });
+    stranger.live = Some(Live { boot: world.pets[1].boot.clone(), addr: addr(1), seen: world.now, memos: true });
     stranger.act(world.now, note("冒充"));
     for output in stranger.drain() {
         if let Output::Send { data, .. } = output {
@@ -301,4 +303,232 @@ fn config_survives_saving() {
     let config: Config = serde_json::from_str(&json).unwrap();
     assert_eq!(config.id, world.pets[0].config.id);
     assert_eq!(config.peer.unwrap().key, world.pets[0].config.peer.as_ref().unwrap().key);
+}
+
+impl World {
+    fn write(&mut self, index: usize, text: &str, for_self: bool) {
+        self.pets[index].write_memo(self.now, 1_000 + self.count as u64, text, for_self);
+    }
+
+    fn delete(&mut self, index: usize, text: &str) -> String {
+        let id = self.pets[index].book.memos.iter().find(|memo| memo.text == text).unwrap().id.clone();
+        self.pets[index].delete_memo(self.now, 2_000, &id);
+        id
+    }
+
+    /// 还在本子里的：（内容，是不是自己写的，是不是写给写的人自己）。
+    fn pages(&self, index: usize) -> Vec<(&str, bool, bool)> {
+        let memos = self.pets[index].book.memos.iter().filter(|memo| !memo.deleted);
+        memos.map(|memo| (&*memo.text, memo.mine, memo.for_self)).collect()
+    }
+
+    fn offline(&mut self) {
+        self.drop = Box::new(|_| true);
+        self.run(Duration::from_secs(60));
+        assert!(!self.pets[0].online() && !self.pets[1].online());
+    }
+
+    fn reconnect(&mut self) {
+        self.drop = Box::new(|_| false);
+        self.run(Duration::from_secs(15));
+    }
+
+    fn all_synced(&self) -> bool {
+        self.pets.iter().all(|pet| pet.book.memos.iter().all(|memo| memo.synced()))
+    }
+}
+
+#[test]
+fn both_books_show_all_four_directions() {
+    let mut world = World::new();
+    world.pair();
+    world.write(0, "早点睡", false);
+    world.write(0, "买牛奶\n买鸡蛋", true);
+    world.settle();
+    world.write(1, "知道啦", false);
+    world.write(1, "交水费", true);
+    world.settle();
+    let a = [("早点睡", true, false), ("买牛奶\n买鸡蛋", true, true), ("知道啦", false, false), ("交水费", false, true)];
+    assert_eq!(world.pages(0), a);
+    assert_eq!(world.pages(1), a.map(|(text, mine, own)| (text, !mine, own)));
+    // 写给自己的不会贴到对方脸上，也不算没看。
+    assert_eq!(world.incoming(1), [note("早点睡")]);
+    assert_eq!(world.incoming(0), [note("知道啦")]);
+    assert_eq!((world.pets[0].book.unread(), world.pets[1].book.unread()), (1, 1));
+    let arrived = world.log[0].iter().filter(|output| matches!(output, Output::MemoArrived { .. })).count();
+    assert_eq!(arrived, 1);
+    assert!(world.all_synced());
+}
+
+#[test]
+fn memos_written_and_deleted_offline_catch_up() {
+    let mut world = World::new();
+    world.pair();
+    for text in ["一", "二", "三"] {
+        world.write(0, text, false);
+    }
+    world.settle();
+    world.offline();
+    world.delete(0, "一");
+    world.delete(1, "二");
+    world.write(0, "离线写的", false);
+    world.write(1, "我也是", false);
+    let deleted_before_sending = "写了又删";
+    world.write(0, deleted_before_sending, false);
+    world.delete(0, deleted_before_sending);
+    world.log = [Vec::new(), Vec::new()];
+    world.reconnect();
+    let texts = |index: usize| {
+        let mut texts: Vec<_> = world.pages(index).into_iter().map(|(text, ..)| text).collect();
+        texts.sort_unstable();
+        texts
+    };
+    let mut expected = ["三", "离线写的", "我也是"];
+    expected.sort_unstable();
+    assert_eq!(texts(0), expected);
+    assert_eq!(texts(1), expected);
+    assert!(world.all_synced());
+    assert_eq!(world.incoming(1), [note("离线写的")]);
+    // 都送到以后不再为小本本发包。
+    assert!(world.pets.iter().all(|pet| pet.next_page().is_none()));
+}
+
+#[test]
+fn undoing_a_delete_brings_it_back_on_both_sides() {
+    let mut world = World::new();
+    world.pair();
+    world.write(0, "别删", false);
+    world.settle();
+    let id = world.delete(1, "别删");
+    world.settle();
+    assert!(world.pages(0).is_empty() && world.pages(1).is_empty());
+    assert!(world.log[0].iter().any(|output| matches!(output, Output::MemoGone { id: gone } if *gone == id)));
+    world.pets[1].undo_delete_memo(world.now, 3_000, &id);
+    world.settle();
+    assert_eq!(world.pages(0), [("别删", true, false)]);
+    assert_eq!(world.pages(1), [("别删", false, false)]);
+    // 撤销不会再贴一次脸。
+    assert_eq!(world.incoming(1).len(), 1);
+}
+
+#[test]
+fn books_agree_on_a_lossy_network() {
+    for seed in 0..40usize {
+        let mut world = World::new();
+        world.drop = Box::new(move |n| {
+            let mixed = (n + seed * 7919).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            (mixed ^ (mixed >> 29)).wrapping_mul(0xBF58_476D_1CE4_E5B9) >> 32 & 0xff < 77
+        });
+        world.pair();
+        for step in 0..12 {
+            let (side, text) = (step % 2, format!("第 {step} 张"));
+            world.write(side, &text, step % 3 == 0);
+            world.run(Duration::from_millis(step as u64 * 90));
+            if step % 4 == 1 {
+                let id = world.delete(side, &text);
+                world.run(Duration::from_millis(200));
+                if step == 5 {
+                    world.pets[side].undo_delete_memo(world.now, 3_000, &id);
+                }
+            }
+        }
+        world.run(Duration::from_secs(120));
+        assert!(world.all_synced(), "seed {seed}");
+        let sorted = |index: usize| {
+            let mut pages: Vec<_> = world.pages(index).into_iter().map(|(text, ..)| text.to_owned()).collect();
+            pages.sort_unstable();
+            pages
+        };
+        assert_eq!(sorted(0), sorted(1), "seed {seed}");
+        assert_eq!(sorted(0).len(), 10, "seed {seed}");
+        // 写给对方的有 8 张，其中 2 张很快就删了，可能没送到就不用贴了；其余每张只贴一次。
+        let shown = world.incoming(0).len() + world.incoming(1).len();
+        assert!((6..=8).contains(&shown), "seed {seed}: {shown}");
+    }
+}
+
+#[test]
+fn quiet_pets_still_get_the_memo() {
+    let mut world = World::new();
+    world.pair();
+    world.pets[1].set_quiet(true);
+    world.write(0, "晚上吃啥", false);
+    world.settle();
+    assert_eq!(world.incoming(1), []);
+    assert_eq!(world.pets[1].book.unread(), 1);
+    let id = world.pets[1].book.memos[0].id.clone();
+    world.pets[1].read_memos(&[id]);
+    assert_eq!(world.pets[1].book.unread(), 0);
+}
+
+#[test]
+fn memos_stay_home_without_or_after_a_partner() {
+    let mut world = World::new();
+    world.write(0, "配对前写的", true);
+    world.pair();
+    world.write(0, "给 B 的", false);
+    world.settle();
+    assert_eq!(world.pages(1), [("给 B 的", false, false)]);
+
+    // 换一个人配对，以前的都不会发过去；自己这边还留着。
+    world.offline();
+    world.write(0, "没送出去", false);
+    world.pets[0].unpair();
+    world.pets[1] = Engine::new(Config::default(), "C".into(), world.now);
+    world.drop = Box::new(|_| false);
+    world.pair();
+    assert!(world.pets[1].online());
+    assert_eq!(world.pages(1), []);
+    assert_eq!(world.pages(0).len(), 3);
+}
+
+#[test]
+fn old_versions_are_noticed_and_their_notes_are_kept() {
+    let old = r#"{"b":"here","known":true,"name":"B","character":"布布"}"#;
+    let Body::Here { memos, .. } = serde_json::from_str(old).unwrap() else { panic!() };
+    assert!(!memos);
+
+    let mut world = World::new();
+    world.pair();
+    world.pets[0].live.as_mut().unwrap().memos = false;
+    assert!(world.pets[0].outdated());
+    world.write(0, "你收不到", false);
+    world.settle();
+    assert_eq!(world.pages(1), []);
+
+    world.pets[1].act(world.now, note("旧版发的"));
+    world.settle();
+    assert_eq!(world.incoming(0), [note("旧版发的")]);
+    assert_eq!(world.pages(0)[1], ("旧版发的", false, false));
+}
+
+#[test]
+fn replayed_memos_do_not_come_back() {
+    let mut world = World::new();
+    world.pair();
+    world.wire.clear();
+    world.write(0, "想你", false);
+    world.settle();
+    let recorded = world.wire.clone();
+    world.delete(1, "想你");
+    world.settle();
+    for (sender, data) in recorded {
+        world.pets[1 - sender].receive(world.now, addr(sender), &data);
+        world.settle();
+    }
+    assert!(world.pages(0).is_empty() && world.pages(1).is_empty());
+    assert!(world.all_synced());
+    assert_eq!(world.incoming(1).len(), 1);
+}
+
+#[test]
+fn a_full_chinese_memo_fits_one_packet() {
+    let mut world = World::new();
+    world.pair();
+    world.wire.clear();
+    world.write(0, &"想".repeat(999), false);
+    world.settle();
+    let longest = world.wire.iter().map(|(_, data)| data.len()).max().unwrap();
+    assert!(longest <= 1472, "{longest}");
+    assert_eq!(world.pages(1)[0].0.chars().count(), crate::lan::memos::MEMO_MAX_CHARS);
 }

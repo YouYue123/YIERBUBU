@@ -52,6 +52,27 @@ export interface LanInfo {
   addresses: string[];
 }
 
+/** 小本本里的一张。 */
+export interface Memo {
+  id: string;
+  mine: boolean;
+  /** 写给写的人自己。 */
+  forSelf: boolean;
+  character: Character;
+  text: string;
+  at: number;
+  unread: boolean;
+  waiting: boolean;
+  shared: boolean;
+}
+
+export interface MemoBook {
+  memos: Memo[];
+  paired: boolean;
+  online: boolean;
+  outdated: boolean;
+}
+
 export type MacosInputStatus = 'running' | 'paused' | 'needsPermission' | 'unavailable' | 'unsupported';
 
 declare global {

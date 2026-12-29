@@ -49,8 +49,12 @@ fn main() {
             lan::unpair_lan,
             lan::set_lan_quiet,
             lan::send_lan_rub,
-            lan::send_lan_note,
-            lan::close_lan_note,
+            lan::get_memo_book,
+            lan::write_memo,
+            lan::delete_memo,
+            lan::undo_delete_memo,
+            lan::read_memos,
+            lan::close_memo_book,
             #[cfg(windows)]
             game_mode::restart_in_game_mode,
             #[cfg(target_os = "macos")]

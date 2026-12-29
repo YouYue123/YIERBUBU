@@ -1,4 +1,4 @@
-// 写了字的便利贴：串门时飞到脸上，之后贴在窗户上，看过一会儿自己掉，也可以点掉。
+// 写了字的便利贴：串门时飞到脸上，之后贴在窗户上，看过一会儿自己掉，也可以点掉；全文都在小本本里。
 // 纯 Canvas 2D 矢量，坐标系与主场景相同（600×500）。
 
 import { ink } from './bearScene';
@@ -8,7 +8,16 @@ export const noteSize = 164;
 export const pinnedPose = { x: 98, y: 152, angle: -0.05 };
 
 const padding = 13;
+const maxLetters = 40;
 const font = 'ui-rounded, "SF Pro Rounded", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif';
+
+/** 便利贴上写不下太多字：换行变空格，太长的只写开头。 */
+export function noteFace(text: string): string {
+  const letters = [...segmenter.segment(text.replace(/\s+/g, ' ').trim())];
+  return letters.length <= maxLetters
+    ? letters.map(({ segment }) => segment).join('')
+    : `${letters.slice(0, maxLetters - 1).map(({ segment }) => segment).join('')}…`;
+}
 
 interface Layout {
   size: number;

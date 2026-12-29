@@ -1,8 +1,9 @@
-//! 双人互动：同一个 Wi-Fi 下的两只桌宠互相串门、贴便利贴、送爱心。
+//! 双人互动：同一个 Wi-Fi 下的两只桌宠互相串门、贴便利贴、送爱心，还有一本共用的小本本。
 //!
 //! 没有服务器，两台电脑直接用 UDP 说话；没配对时不开端口也不发包。协议见 `engine`。
 
 mod engine;
+mod memos;
 
 use std::{
     io,
@@ -25,7 +26,8 @@ use crate::{
     desktop::{Character, Desktop},
 };
 pub use engine::{Action, Prank};
-use engine::{clean, Config, Engine, Outcome, Output, NOTE_MAX_CHARS, PORT};
+use engine::{unix_ms, Config, Engine, Outcome, Output, PORT};
+use memos::{Book, Memo};
 
 const MAX_PACKET: usize = 4096;
 const BLOCKED: &str =
@@ -50,6 +52,8 @@ pub struct LanStatus {
     peer_character: Option<Character>,
     online: bool,
     quiet: bool,
+    outdated: bool,
+    unread: usize,
     notice: Option<String>,
 }
 
@@ -71,6 +75,8 @@ impl LanStatus {
             peer_character: peer.map(|peer| peer.character),
             online: engine.online(),
             quiet: engine.config.quiet,
+            outdated: engine.outdated(),
+            unread: engine.book.unread(),
             notice: if blocked { Some(BLOCKED) } else { engine.notice }.map(str::to_owned),
         }
     }
@@ -82,12 +88,57 @@ enum Command {
     Cancel,
     Unpair,
     Quiet(bool),
-    Act { action: Action, reply: Option<oneshot::Sender<Outcome>> },
+    Act(Action),
+    /// 回复有没有存好。
+    Memo { change: MemoChange, reply: oneshot::Sender<bool> },
+}
+
+enum MemoChange {
+    Write { text: String, for_self: bool },
+    Delete(String),
+    Undo(String),
+    Read(Vec<String>),
 }
 
 pub struct Lan {
     commands: mpsc::UnboundedSender<Command>,
     status: Mutex<LanStatus>,
+    memos: Mutex<Vec<MemoView>>,
+}
+
+/// 小本本窗口里的一张。
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MemoView {
+    id: String,
+    mine: bool,
+    for_self: bool,
+    character: Character,
+    text: String,
+    at: u64,
+    unread: bool,
+    /// 还没送到对方那里。
+    waiting: bool,
+    /// 对方的本子里也有（或将会有）。
+    shared: bool,
+}
+
+fn memo_views(engine: &Engine) -> Vec<MemoView> {
+    let view = |memo: &Memo| {
+        let shared = engine.config.peer.as_ref().is_some_and(|peer| memo.shared_with(&peer.id));
+        MemoView {
+            id: memo.id.clone(),
+            mine: memo.mine,
+            for_self: memo.for_self,
+            character: memo.character,
+            text: memo.text.clone(),
+            at: memo.at,
+            unread: memo.unread(),
+            waiting: shared && !memo.synced(),
+            shared,
+        }
+    };
+    engine.book.memos.iter().filter(|memo| !memo.deleted).map(view).collect()
 }
 
 /// 网络循环和应用之间的接口，测试里换成假的。
@@ -97,11 +148,15 @@ trait Shell: Send + 'static {
     fn sent(&self, action: Action, outcome: Outcome);
     fn status(&self, status: LanStatus);
     fn save(&self, config: &Config);
+    /// 小本本变了；返回有没有存好。
+    fn memos(&self, engine: &Engine) -> bool;
+    fn memo_gone(&self, id: &str);
 }
 
 struct AppShell {
     app: AppHandle,
     config_path: PathBuf,
+    memos_path: PathBuf,
 }
 
 #[derive(Clone, Serialize)]
@@ -152,6 +207,20 @@ impl Shell for AppShell {
             eprintln!("保存双人互动配置失败: {error}");
         }
     }
+
+    fn memos(&self, engine: &Engine) -> bool {
+        *self.app.state::<Lan>().memos.lock().unwrap() = memo_views(engine);
+        let _ = self.app.emit_to("memo", "memos-changed", ());
+        engine
+            .book
+            .save(&self.memos_path)
+            .inspect_err(|error| eprintln!("保存小本本失败: {error}"))
+            .is_ok()
+    }
+
+    fn memo_gone(&self, id: &str) {
+        let _ = self.app.emit_to("main", "memo-gone", id);
+    }
 }
 
 fn save_config(path: &Path, config: &Config) -> io::Result<()> {
@@ -159,18 +228,21 @@ fn save_config(path: &Path, config: &Config) -> io::Result<()> {
 }
 
 pub fn start(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
-    let config_path = app.path().app_config_dir()?.join("lan.json");
+    let directory = app.path().app_config_dir()?;
+    let (config_path, memos_path) = (directory.join("lan.json"), directory.join("memos.json"));
     let config = std::fs::read(&config_path)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Config>(&bytes).ok())
         .unwrap_or_default();
-    let engine = Engine::new(config, computer_name(), Instant::now());
+    let mut engine = Engine::new(config, computer_name(), Instant::now());
+    engine.book = Book::load(&memos_path, unix_ms());
     let (commands, inbox) = mpsc::unbounded_channel();
     app.manage(Lan {
         commands,
         status: Mutex::new(LanStatus::of(&engine, false)),
+        memos: Mutex::new(memo_views(&engine)),
     });
-    let shell = AppShell { app: app.clone(), config_path };
+    let shell = AppShell { app: app.clone(), config_path, memos_path };
     async_runtime::spawn(run(engine, inbox, shell));
     Ok(())
 }
@@ -256,7 +328,7 @@ async fn wait_until(wake: Option<Instant>) {
 async fn run(mut engine: Engine, mut inbox: mpsc::UnboundedReceiver<Command>, shell: impl Shell) {
     let mut net: Option<Net> = None;
     let mut blocked = false;
-    let mut waiting: Vec<(u64, Action, Option<oneshot::Sender<Outcome>>)> = Vec::new();
+    let mut waiting: Vec<(u64, Action)> = Vec::new();
     let (mut shared_buffer, mut direct_buffer) = ([0u8; MAX_PACKET], [0u8; MAX_PACKET]);
     loop {
         if !engine.active() {
@@ -288,6 +360,8 @@ async fn run(mut engine: Engine, mut inbox: mpsc::UnboundedReceiver<Command>, sh
         let (character, hidden) = shell.local();
         engine.set_local(character, hidden);
         let mut changed = false;
+        let mut saved = true;
+        let mut memo_reply = None;
         match event {
             Event::Tick => engine.tick(now),
             Event::Packet(from, data) => engine.receive(now, from, &data),
@@ -297,11 +371,21 @@ async fn run(mut engine: Engine, mut inbox: mpsc::UnboundedReceiver<Command>, sh
                 Command::Cancel => engine.cancel_pairing(),
                 Command::Unpair => engine.unpair(),
                 Command::Quiet(quiet) => engine.set_quiet(quiet),
-                Command::Act { action, reply } => {
+                Command::Act(action) => {
                     let seq = engine.act(now, action.clone());
                     if action != Action::Rub {
-                        waiting.push((seq, action, reply));
+                        waiting.push((seq, action));
                     }
+                }
+                Command::Memo { change, reply } => {
+                    let at = unix_ms();
+                    match change {
+                        MemoChange::Write { text, for_self } => engine.write_memo(now, at, &text, for_self),
+                        MemoChange::Delete(id) => engine.delete_memo(now, at, &id),
+                        MemoChange::Undo(id) => engine.undo_delete_memo(now, at, &id),
+                        MemoChange::Read(ids) => engine.read_memos(&ids),
+                    }
+                    memo_reply = Some(reply);
                 }
             },
         }
@@ -328,16 +412,24 @@ async fn run(mut engine: Engine, mut inbox: mpsc::UnboundedReceiver<Command>, sh
                 Output::Incoming { action, from } => shell.incoming(action, from),
                 Output::Delivered { seq, outcome } => {
                     if let Some(index) = waiting.iter().position(|(waiting, ..)| *waiting == seq) {
-                        let (_, action, reply) = waiting.remove(index);
+                        let (_, action) = waiting.remove(index);
                         shell.sent(action, outcome);
-                        if let Some(reply) = reply {
-                            let _ = reply.send(outcome);
-                        }
                     }
                 }
                 Output::Changed => changed = true,
                 Output::Save => shell.save(&engine.config),
+                Output::Memos => {
+                    saved = shell.memos(&engine);
+                    changed = true;
+                }
+                Output::MemoArrived { id, text } => {
+                    shell.sent(Action::Note { id: Some(id), text }, Outcome::Shown);
+                }
+                Output::MemoGone { id } => shell.memo_gone(&id),
             }
+        }
+        if let Some(reply) = memo_reply {
+            let _ = reply.send(saved);
         }
         if engine.online() && blocked {
             blocked = false;
@@ -372,22 +464,35 @@ fn computer_name() -> String {
     name.trim_end_matches(".local").to_owned()
 }
 
-/// 菜单要用到的部分：（是否配对，是否在线，是否勿扰）。
-fn menu_state(status: &LanStatus) -> (bool, bool, bool) {
-    (status.mode == Mode::Paired, status.online, status.quiet)
+/// 菜单要用到的部分。
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub struct MenuState {
+    pub paired: bool,
+    pub online: bool,
+    pub quiet: bool,
+    /// 小本本里 TA 写来还没看的。
+    pub unread: usize,
 }
 
-pub fn menu(app: &AppHandle) -> (bool, bool, bool) {
-    app.try_state::<Lan>().map_or((false, false, false), |lan| menu_state(&lan.status.lock().unwrap()))
+fn menu_state(status: &LanStatus) -> MenuState {
+    MenuState {
+        paired: status.mode == Mode::Paired,
+        online: status.online,
+        quiet: status.quiet,
+        unread: status.unread,
+    }
+}
+
+pub fn menu(app: &AppHandle) -> MenuState {
+    app.try_state::<Lan>().map_or_else(MenuState::default, |lan| menu_state(&lan.status.lock().unwrap()))
 }
 
 pub fn send(app: &AppHandle, action: Action) {
-    command(app, Command::Act { action, reply: None });
+    command(app, Command::Act(action));
 }
 
 pub fn toggle_quiet(app: &AppHandle) {
-    let (_, _, quiet) = menu(app);
-    command(app, Command::Quiet(!quiet));
+    command(app, Command::Quiet(!menu(app).quiet));
 }
 
 fn command(app: &AppHandle, command: Command) {
@@ -472,32 +577,82 @@ pub fn send_lan_rub(window: WebviewWindow) {
     }
 }
 
-/// 写便利贴的小窗口用；等对方回执，最多几秒。
-#[tauri::command]
-pub async fn send_lan_note(window: WebviewWindow, text: String) -> Result<&'static str, String> {
-    if window.label() != "note" {
-        return Err("请从桌宠菜单写便利贴".into());
+fn from_memo_window(window: &WebviewWindow) -> Result<(), String> {
+    if window.label() == "memo" {
+        Ok(())
+    } else {
+        Err("请从桌宠菜单打开小本本".into())
     }
-    let text = clean(&text, NOTE_MAX_CHARS);
-    if text.is_empty() {
-        return Err("还没写字呢。".into());
-    }
-    let (reply, outcome) = oneshot::channel();
-    command(window.app_handle(), Command::Act { action: Action::Note { text }, reply: Some(reply) });
-    Ok(match outcome.await.unwrap_or(Outcome::Lost) {
-        Outcome::Shown => "shown",
-        Outcome::Quiet => "quiet",
-        Outcome::Offline => "offline",
-        Outcome::Lost => "lost",
-    })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoBook {
+    memos: Vec<MemoView>,
+    paired: bool,
+    online: bool,
+    outdated: bool,
 }
 
 #[tauri::command]
-pub fn close_lan_note(window: WebviewWindow) -> Result<(), String> {
-    if window.label() == "note" {
-        window.close().map_err(|error| error.to_string())?;
+pub fn get_memo_book(window: WebviewWindow, lan: State<'_, Lan>) -> Result<MemoBook, String> {
+    from_memo_window(&window)?;
+    let memos = lan.memos.lock().unwrap().clone();
+    let status = lan.status.lock().unwrap();
+    Ok(MemoBook {
+        memos,
+        paired: status.mode == Mode::Paired,
+        online: status.online,
+        outdated: status.outdated,
+    })
+}
+
+async fn change_memos(app: &AppHandle, change: MemoChange) -> Result<(), String> {
+    let (reply, saved) = oneshot::channel();
+    command(app, Command::Memo { change, reply });
+    match saved.await {
+        Ok(true) => Ok(()),
+        _ => Err("没存上，请看看磁盘是不是满了。".into()),
     }
-    Ok(())
+}
+
+#[tauri::command]
+pub async fn write_memo(window: WebviewWindow, text: String, for_self: bool) -> Result<(), String> {
+    from_memo_window(&window)?;
+    if memos::tidy(&text).is_empty() {
+        return Err("还没写字呢。".into());
+    }
+    if !for_self && !menu(window.app_handle()).paired {
+        return Err("还没和 TA 配对，先写给自己吧。".into());
+    }
+    change_memos(window.app_handle(), MemoChange::Write { text, for_self }).await
+}
+
+#[tauri::command]
+pub async fn delete_memo(window: WebviewWindow, id: String) -> Result<(), String> {
+    from_memo_window(&window)?;
+    change_memos(window.app_handle(), MemoChange::Delete(id)).await
+}
+
+#[tauri::command]
+pub async fn undo_delete_memo(window: WebviewWindow, id: String) -> Result<(), String> {
+    from_memo_window(&window)?;
+    change_memos(window.app_handle(), MemoChange::Undo(id)).await
+}
+
+/// 在本子里看到了，或者桌宠窗户上的那张看过收起来了。
+#[tauri::command]
+pub async fn read_memos(window: WebviewWindow, ids: Vec<String>) -> Result<(), String> {
+    if window.label() != "main" {
+        from_memo_window(&window)?;
+    }
+    change_memos(window.app_handle(), MemoChange::Read(ids)).await
+}
+
+#[tauri::command]
+pub fn close_memo_book(window: WebviewWindow) -> Result<(), String> {
+    from_memo_window(&window)?;
+    window.close().map_err(|error| error.to_string())
 }
 
 #[cfg(test)]

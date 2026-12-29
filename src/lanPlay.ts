@@ -6,7 +6,12 @@ import { clamp, easeInCubic, easeOutBack, oval, plateau, smoothStep } from './dr
 import { drawTextNote, noteSize, pinnedPose } from './stickyNote';
 import type { Prank } from './visit';
 
-export type LanAction = { kind: 'prank'; prank: Prank } | { kind: 'note'; text: string } | { kind: 'rub' };
+/** `id` 是小本本里的那一张；浏览器预览里没有。 */
+export interface LanNote {
+  id?: string;
+  text: string;
+}
+export type LanAction = { kind: 'prank'; prank: Prank } | ({ kind: 'note' } & LanNote) | { kind: 'rub' };
 export type LanIncoming = LanAction & { from: Character };
 export type LanSent = LanAction & { outcome: 'shown' | 'quiet' | 'offline' | 'lost' };
 
@@ -24,8 +29,7 @@ const heartColors = ['#ff8fa3', '#f2688a', '#ffb3c1'];
 const heartPath = new Path2D('M 0 9 C -5 4 -11 0 -11 -5 C -11 -11 -3.5 -12 0 -6 C 3.5 -12 11 -11 11 -5 C 11 0 5 4 0 9 Z');
 const font = 'ui-rounded, "SF Pro Rounded", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif';
 
-interface PinnedNote {
-  text: string;
+interface PinnedNote extends LanNote {
   /** 露在最上面之后，第一次有人动键鼠的时刻。 */
   seenAt?: number;
 }
@@ -62,11 +66,11 @@ export class LanOverlay {
   private peerRubAt = -Infinity;
   private peer: Character = '布布';
 
-  pin(text: string): void {
+  pin({ id, text }: LanNote): void {
     // 被盖住的那张等重新露出来再算时间。
     const covered = this.notes.at(-1);
     if (covered) covered.seenAt = undefined;
-    this.notes.push({ text });
+    this.notes.push({ id, text });
     if (this.notes.length > maxNotes) this.notes.shift();
   }
 
@@ -85,17 +89,22 @@ export class LanOverlay {
   }
 
   /** 最上面那张飘落。 */
-  dropNote(now: number): void {
+  dropNote(now: number): LanNote | undefined {
     const note = this.notes.pop();
     if (note) this.falling = { text: note.text, at: now };
+    return note;
   }
 
-  /** 点在便利贴上就揭掉最上面一张。 */
-  peel(x: number, y: number): boolean {
+  /** 在小本本里删掉了，窗户上的也揭下来。 */
+  unpin(id: string): void {
+    this.notes = this.notes.filter((note) => note.id !== id);
+  }
+
+  /** 点在便利贴上就揭下最上面一张。 */
+  peel(x: number, y: number): LanNote | undefined {
     const half = noteSize / 2;
-    if (this.notes.length === 0 || Math.abs(x - pinnedPose.x) > half || Math.abs(y - pinnedPose.y) > half) return false;
-    this.notes.pop();
-    return true;
+    if (this.notes.length === 0 || Math.abs(x - pinnedPose.x) > half || Math.abs(y - pinnedPose.y) > half) return undefined;
+    return this.notes.pop();
   }
 
   peerRubbed(from: Character, now: number): void {

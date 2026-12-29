@@ -27,6 +27,10 @@ impl Shell for FakeShell {
         self.0.lock().unwrap().status = status;
     }
     fn save(&self, _: &Config) {}
+    fn memos(&self, _: &Engine) -> bool {
+        true
+    }
+    fn memo_gone(&self, _: &str) {}
 }
 
 fn pet(name: &str) -> (mpsc::UnboundedSender<Command>, Arc<Mutex<Seen>>) {
@@ -63,13 +67,14 @@ async fn real_sockets_pair_and_talk() {
     .await;
     assert_eq!(seen_a.lock().unwrap().status.peer_name.as_deref(), Some("B"));
 
-    let note = Action::Note { text: "下楼吃饭".into() };
-    let (reply, outcome) = oneshot::channel();
-    a.send(Command::Act { action: note.clone(), reply: Some(reply) }).ok();
-    assert_eq!(outcome.await.unwrap(), Outcome::Shown);
-    b.send(Command::Act { action: Action::Rub, reply: None }).ok();
+    let (reply, saved) = oneshot::channel();
+    a.send(Command::Memo { change: MemoChange::Write { text: "下楼吃饭".into(), for_self: false }, reply }).ok();
+    assert!(saved.await.unwrap());
+    until("便利贴", || !seen_b.lock().unwrap().incoming.is_empty()).await;
+    until("回执", || !seen_a.lock().unwrap().sent.is_empty()).await;
+    b.send(Command::Act(Action::Rub)).ok();
     until("爱心", || !seen_a.lock().unwrap().incoming.is_empty()).await;
     assert_eq!(seen_a.lock().unwrap().incoming, [Action::Rub]);
-    assert_eq!(seen_b.lock().unwrap().incoming, [note]);
+    assert!(matches!(&seen_b.lock().unwrap().incoming[..], [Action::Note { text, .. }] if text == "下楼吃饭"));
     assert_eq!(seen_a.lock().unwrap().sent, [Outcome::Shown]);
 }

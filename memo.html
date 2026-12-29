@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>一二和布布 · 小本本</title>
+  </head>
+  <body>
+    <svg width="0" height="0" aria-hidden="true" focusable="false">
+      <symbol id="face-一二" viewBox="-29 -27 58 48">
+        <g fill="#48241c" stroke="#48241c" stroke-width="2.6"><circle cx="-17" cy="-17" r="7"/><circle cx="17" cy="-17" r="7"/></g>
+        <ellipse cy="-2" rx="25.5" ry="20.5" fill="#fffefd" stroke="#48241c" stroke-width="2.6"/>
+        <g fill="#ffc2bb"><ellipse cx="-16" cy="6" rx="5" ry="4.4"/><ellipse cx="16" cy="6" rx="5" ry="4.4"/></g>
+        <path d="M-13 1Q-9-4.5-5 1M5 1Q9-4.5 13 1M-4 5Q-2 8.4 0 5.3Q2 8.4 4 5" fill="none" stroke="#48241c" stroke-width="2.4" stroke-linecap="round"/>
+      </symbol>
+      <symbol id="face-布布" viewBox="-29 -27 58 48">
+        <g fill="#e4ad92" stroke="#48241c" stroke-width="2.6"><circle cx="-17" cy="-17" r="7"/><circle cx="17" cy="-17" r="7"/></g>
+        <ellipse cy="-2" rx="25.5" ry="20.5" fill="#e4ad92" stroke="#48241c" stroke-width="2.6"/>
+        <g fill="#feca8c"><ellipse cx="-16" cy="6" rx="5" ry="4.4"/><ellipse cx="16" cy="6" rx="5" ry="4.4"/></g>
+        <path d="M-13 1Q-9-4.5-5 1M5 1Q9-4.5 13 1M-4 5Q-2 8.4 0 5.3Q2 8.4 4 5" fill="none" stroke="#48241c" stroke-width="2.4" stroke-linecap="round"/>
+      </symbol>
+    </svg>
+    <header>
+      <h1>小本本</h1>
+      <p id="book-status" role="status"></p>
+      <div id="filters" role="group" aria-label="只看">
+        <button type="button" data-filter="all" aria-pressed="true">全部</button>
+        <button type="button" data-filter="me" aria-pressed="false">给我的</button>
+        <button type="button" data-filter="ta" aria-pressed="false">给 TA 的</button>
+      </div>
+    </header>
+    <main>
+      <ul id="memos" aria-label="便利贴"></ul>
+      <p id="empty" hidden></p>
+    </main>
+    <footer>
+      <div id="undo-bar" role="status">
+        <span id="undo-text"></span>
+        <button type="button" id="undo" hidden>撤销</button>
+      </div>
+      <form id="memo-form">
+        <fieldset id="recipient">
+          <legend class="visually-hidden">写给谁</legend>
+          <label><input type="radio" name="to" value="ta" checked><span>给 TA</span></label>
+          <label><input type="radio" name="to" value="me"><span>给自己</span></label>
+        </fieldset>
+        <label for="memo-text" class="visually-hidden">便利贴内容</label>
+        <textarea id="memo-text" rows="2" placeholder="写点什么…" aria-describedby="memo-status" autofocus></textarea>
+        <div class="presets" role="group" aria-label="常用的话">
+          <button type="button">喝水</button>
+          <button type="button">吃饭啦</button>
+          <button type="button">抱抱</button>
+          <button type="button">想你了</button>
+          <button type="button">早点睡</button>
+        </div>
+        <div class="send-row">
+          <p id="memo-status" role="status"></p>
+          <button type="submit" id="memo-send">贴过去</button>
+        </div>
+      </form>
+    </footer>
+    <script type="module" src="/src/memo.ts"></script>
+  </body>
+</html>

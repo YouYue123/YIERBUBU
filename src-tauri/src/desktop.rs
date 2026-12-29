@@ -474,7 +474,7 @@ async fn open_panel(app: AppHandle, label: &'static str) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
-/// 打开设置或写便利贴的窗口；已经开着就带到最前面。
+/// 打开设置或小本本的窗口；已经开着就带到最前面。
 fn show_panel(app: &AppHandle, label: &str) -> tauri::Result<()> {
     let desktop = app.state::<Desktop>();
     let _opening = desktop.settings_window.lock().unwrap();
@@ -974,17 +974,17 @@ const LAN_PRANKS: [(&str, &str, Prank); 3] = [
 fn build_pet_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let desktop = app.state::<Desktop>();
     let character = desktop.file.lock().unwrap().saved.preferences.character;
-    let (lan_paired, lan_online, lan_quiet) = crate::lan::menu(app);
-    let mut lan_menu = SubmenuBuilder::new(app, if lan_online { "去找 TA" } else { "去找 TA（不在线）" })
-        .item(&MenuItemBuilder::with_id("lan-write", "写便利贴…").enabled(lan_online).build(app)?)
+    let lan = crate::lan::menu(app);
+    let mut lan_menu = SubmenuBuilder::new(app, if lan.online { "去找 TA" } else { "去找 TA（不在线）" })
+        .text("lan-write", "写便利贴…")
         .separator();
     for (id, label, _) in LAN_PRANKS {
         let item = MenuItemBuilder::with_id(format!("{LAN_ITEM_PREFIX}{id}"), label);
-        lan_menu = lan_menu.item(&item.enabled(lan_online).build(app)?);
+        lan_menu = lan_menu.item(&item.enabled(lan.online).build(app)?);
     }
     let lan_menu = lan_menu
         .separator()
-        .item(&CheckMenuItemBuilder::with_id("lan-quiet", "勿扰").checked(lan_quiet).build(app)?)
+        .item(&CheckMenuItemBuilder::with_id("lan-quiet", "勿扰").checked(lan.quiet).build(app)?)
         .build()?;
     let item_id = |kind: IdleKind| format!("{IDLE_ITEM_PREFIX}{}", kind.name());
     let mut idle_menu = SubmenuBuilder::new(app, "待机动作");
@@ -1045,8 +1045,9 @@ fn build_pet_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         .text("settings", "设置…")
         .separator()
         .item(&idle_menu)
-        .text("stats", "今日统计牌");
-    let menu = if lan_paired {
+        .text("stats", "今日统计牌")
+        .text("memos", if lan.unread > 0 { format!("小本本（{} 张没看）…", lan.unread) } else { "小本本…".into() });
+    let menu = if lan.paired {
         menu.item(&lan_menu)
     } else {
         menu.text("lan-pair", "和 TA 配对…")
@@ -1076,7 +1077,7 @@ fn menu_action(app: &AppHandle, id: &str) -> Option<MenuAction> {
     Some(match id {
         // 配对在设置页里做。
         "settings" | "lan-pair" => MenuAction::Settings,
-        "lan-write" => MenuAction::WriteNote,
+        "memos" | "lan-write" => MenuAction::Memos,
         "lan-quiet" => MenuAction::ToggleQuiet,
         "visibility" if desktop.visible.load(Ordering::Relaxed) => MenuAction::Hide,
         "visibility" => MenuAction::Show,
@@ -1143,8 +1144,8 @@ pub enum MenuAction {
     /// 显示或收起桌宠右上方的今日统计挂牌。
     Stats,
     ToggleClaude,
-    /// 打开写便利贴的小窗口。
-    WriteNote,
+    /// 打开小本本，写便利贴也在里面。
+    Memos,
     /// 去配对的那台电脑上捣乱。
     LanPrank(Prank),
     ToggleQuiet,
@@ -1224,11 +1225,11 @@ pub fn run_menu_action(app: &AppHandle, action: MenuAction) -> Result<(), String
                     refresh_tray_menu(app)?;
                 }
             }
-            MenuAction::WriteNote => {
+            MenuAction::Memos => {
                 let app = app.clone();
                 async_runtime::spawn(async move {
-                    if let Err(error) = open_panel(app, "note").await {
-                        eprintln!("打开便利贴失败: {error}");
+                    if let Err(error) = open_panel(app, "memo").await {
+                        eprintln!("打开小本本失败: {error}");
                     }
                 });
             }

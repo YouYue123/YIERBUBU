@@ -7,7 +7,7 @@
 use std::{
     collections::VecDeque,
     net::{IpAddr, SocketAddr},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use chacha20poly1305::{
@@ -19,12 +19,13 @@ use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use spake2::{Ed25519Group, Identity, Password, Spake2};
 
+use super::memos::{Applied, Book, Page};
 use crate::desktop::Character;
 
 /// 两台电脑都监听这个端口，用来互相发现。
 pub const PORT: u16 = 47640;
 const VERSION: u8 = 1;
-pub const NOTE_MAX_CHARS: usize = 40;
+const NOTE_MAX_CHARS: usize = 40;
 const NAME_MAX_CHARS: usize = 40;
 
 const HOST_FOR: Duration = Duration::from_secs(180);
@@ -55,7 +56,12 @@ pub enum Prank {
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Action {
     Prank { prank: Prank },
-    Note { text: String },
+    /// 旧版本直接发的便利贴；现在便利贴走小本本，只在交给桌宠去演时用它，带着本子里的 id。
+    Note {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        text: String,
+    },
     /// 正在揉自己的桌宠，对方那边冒爱心。
     Rub,
 }
@@ -124,9 +130,19 @@ struct Message {
 #[serde(tag = "b", rename_all = "lowercase")]
 enum Body {
     /// `known`：发送方已经确认过接收方在线。
-    Here { known: bool, name: String, character: Character },
+    /// `memos`：会用小本本；旧版本没有这一项。
+    Here {
+        known: bool,
+        name: String,
+        character: Character,
+        #[serde(default)]
+        memos: bool,
+    },
     Act { seq: u64, action: Action },
     Ack { seq: u64, outcome: Outcome },
+    Memo { page: Page },
+    /// 这一版已经存好了。
+    Got { id: String, rev: u32, gone: bool },
 }
 
 #[derive(Debug)]
@@ -138,6 +154,12 @@ pub enum Output {
     /// 配对或在线状态变了，刷新菜单和设置页。
     Changed,
     Save,
+    /// 小本本变了，要存盘。排在回执前面，存好了才告诉对方。
+    Memos,
+    /// 便利贴送到对方的本子里了。
+    MemoArrived { id: String, text: String },
+    /// 有一张被删掉了，还贴在窗户上的话要揭下来。
+    MemoGone { id: String },
 }
 
 struct HostSession {
@@ -174,6 +196,7 @@ struct Live {
     boot: String,
     addr: SocketAddr,
     seen: Instant,
+    memos: bool,
 }
 
 struct Pending {
@@ -185,6 +208,7 @@ struct Pending {
 
 pub struct Engine {
     pub config: Config,
+    pub book: Book,
     /// 最近一次配对失败的原因，给设置页看。
     pub notice: Option<&'static str>,
     name: String,
@@ -199,6 +223,9 @@ pub struct Engine {
     next_presence: Instant,
     pending: Vec<Pending>,
     seen: VecDeque<(String, u64, Outcome)>,
+    /// 小本本一次只发一张，收到回执再发下一张。
+    next_memo: Instant,
+    memo_tries: u8,
     out: Vec<Output>,
 }
 
@@ -206,6 +233,7 @@ impl Engine {
     pub fn new(config: Config, name: String, now: Instant) -> Self {
         Self {
             config,
+            book: Book::default(),
             notice: None,
             name: clean(&name, NAME_MAX_CHARS),
             character: Character::default(),
@@ -218,6 +246,8 @@ impl Engine {
             next_presence: now,
             pending: Vec::new(),
             seen: VecDeque::new(),
+            next_memo: now,
+            memo_tries: 0,
             out: Vec::new(),
         }
     }
@@ -233,6 +263,11 @@ impl Engine {
 
     pub fn online(&self) -> bool {
         self.live.is_some()
+    }
+
+    /// 对方在线，但版本太旧，没有小本本。
+    pub fn outdated(&self) -> bool {
+        self.live.as_ref().is_some_and(|live| !live.memos)
     }
 
     pub fn hosting_code(&self) -> Option<&str> {
@@ -305,7 +340,64 @@ impl Engine {
             self.deliver(pending.seq, &pending.action, Outcome::Offline);
         }
         self.out.push(Output::Save);
+        self.out.push(Output::Memos);
         self.out.push(Output::Changed);
+    }
+
+    pub fn write_memo(&mut self, now: Instant, at: u64, text: &str, for_self: bool) {
+        let peer = self.config.peer.as_ref().map(|peer| peer.id.clone());
+        if self.book.write(text, for_self, self.character, peer, at) {
+            self.memos_changed(now);
+        }
+    }
+
+    pub fn delete_memo(&mut self, now: Instant, at: u64, id: &str) {
+        if self.book.delete(id, at) {
+            self.out.push(Output::MemoGone { id: id.to_owned() });
+            self.memos_changed(now);
+        }
+    }
+
+    pub fn undo_delete_memo(&mut self, now: Instant, at: u64, id: &str) {
+        if self.book.undo(id, at) {
+            self.memos_changed(now);
+        }
+    }
+
+    pub fn read_memos(&mut self, ids: &[String]) {
+        if self.book.read(ids) {
+            self.out.push(Output::Memos);
+        }
+    }
+
+    fn memos_changed(&mut self, now: Instant) {
+        self.out.push(Output::Memos);
+        self.send_memos_now(now);
+    }
+
+    fn send_memos_now(&mut self, now: Instant) {
+        self.memo_tries = 0;
+        self.next_memo = now;
+        self.send_memo(now);
+    }
+
+    /// 对方在线、用得了小本本，并且还有没送到的。
+    fn next_page(&self) -> Option<Page> {
+        self.live.as_ref().filter(|live| live.memos)?;
+        self.book.unsent(&self.config.peer.as_ref()?.id)
+    }
+
+    fn send_memo(&mut self, now: Instant) {
+        if now < self.next_memo {
+            return;
+        }
+        let Some(page) = self.next_page() else {
+            return;
+        };
+        self.memo_tries = self.memo_tries.saturating_add(1);
+        // 一直没回音就放慢，但不放弃。
+        self.next_memo = now + if self.memo_tries < ACT_TRIES { ACT_RESEND } else { PRESENCE_EVERY };
+        self.send_live(Body::Memo { page });
     }
 
     pub fn set_quiet(&mut self, quiet: bool) {
@@ -345,7 +437,8 @@ impl Engine {
         let presence = self.config.peer.as_ref().map(|_| self.next_presence);
         let expiry = self.live.as_ref().map(|live| live.seen + ONLINE_FOR);
         let resend = self.pending.iter().map(|pending| pending.next).min();
-        [pairing, presence, expiry, resend].into_iter().flatten().min()
+        let memo = self.next_page().map(|_| self.next_memo);
+        [pairing, presence, expiry, resend, memo].into_iter().flatten().min()
     }
 
     pub fn tick(&mut self, now: Instant) {
@@ -412,6 +505,7 @@ impl Engine {
                 self.pending.push(pending);
             }
         }
+        self.send_memo(now);
     }
 
     /// 告诉对方我在。在线时只发给对方；找不到对方时广播，也试试上次的地址。
@@ -430,7 +524,7 @@ impl Engine {
     }
 
     fn here(&self, known: bool) -> Body {
-        Body::Here { known, name: self.name.clone(), character: self.character }
+        Body::Here { known, name: self.name.clone(), character: self.character, memos: true }
     }
 
     fn send_here(&mut self, to: SocketAddr, boot: String, known: bool) {
@@ -440,10 +534,14 @@ impl Engine {
     }
 
     fn send_act(&mut self, seq: u64, action: &Action) {
+        self.send_live(Body::Act { seq, action: action.clone() });
+    }
+
+    fn send_live(&mut self, body: Body) {
         let Some((boot, to)) = self.live.as_ref().map(|live| (live.boot.clone(), live.addr)) else {
             return;
         };
-        if let Some(data) = self.seal(Some(boot), Body::Act { seq, action: action.clone() }) {
+        if let Some(data) = self.seal(Some(boot), body) {
             self.out.push(Output::Send { to, data });
         }
     }
@@ -590,6 +688,7 @@ impl Engine {
             ip: Some(addr.ip()),
         });
         self.out.push(Output::Save);
+        self.out.push(Output::Memos);
         self.out.push(Output::Changed);
         self.next_presence = now;
         self.tick(now);
@@ -597,9 +696,9 @@ impl Engine {
 
     fn on_message(&mut self, now: Instant, from: SocketAddr, message: Message) {
         let known = self.live.as_ref().is_some_and(|live| live.boot == message.boot);
-        if message.to.as_ref() != Some(&self.boot) || (!known && matches!(message.body, Body::Act { .. })) {
+        if message.to.as_ref() != Some(&self.boot) || (!known && matches!(message.body, Body::Act { .. } | Body::Memo { .. })) {
             // 对方还不知道我这次启动的 boot（或者这是重放的旧包）：只报个到，不当真。
-            if !matches!(message.body, Body::Ack { .. }) {
+            if !matches!(message.body, Body::Ack { .. } | Body::Got { .. }) {
                 self.send_here(from, message.boot, false);
             }
             return;
@@ -611,14 +710,22 @@ impl Engine {
             self.out.push(Output::Changed);
             self.next_presence = now + PRESENCE_EVERY;
         }
-        self.live = Some(Live { boot: message.boot.clone(), addr: from, seen: now });
+        let memos = match message.body {
+            Body::Here { memos, .. } => memos,
+            _ => self.live.as_ref().is_some_and(|live| live.memos),
+        };
+        self.live = Some(Live { boot: message.boot.clone(), addr: from, seen: now, memos });
 
         match message.body {
-            Body::Here { known, name, character } => {
-                if !known {
+            Body::Here { known: knows_me, name, character, .. } => {
+                if !knows_me {
                     self.send_here(from, message.boot, true);
                 }
                 self.remember_peer(clean(&name, NAME_MAX_CHARS), character, from.ip());
+                if !known {
+                    // 刚连上，把离线时攒下的补过去。
+                    self.send_memos_now(now);
+                }
             }
             Body::Act { seq, action } => self.on_act(from, message.boot, seq, action),
             Body::Ack { seq, outcome } => {
@@ -627,7 +734,50 @@ impl Engine {
                     self.deliver(seq, &pending.action, outcome);
                 }
             }
+            Body::Memo { page } => self.on_memo(now, &page),
+            Body::Got { id, rev, gone } => self.on_got(now, &id, rev, gone),
         }
+    }
+
+    fn on_memo(&mut self, now: Instant, page: &Page) {
+        let Some((peer, character)) = self.config.peer.as_ref().map(|peer| (peer.id.clone(), peer.character)) else {
+            return;
+        };
+        match self.book.apply(page, &peer, unix_ms()) {
+            Applied::Ignored => return,
+            // 自己这边更新：不回执，把自己的发过去，对方会照着改。
+            Applied::Stale => return self.memos_changed(now),
+            Applied::Same => {}
+            Applied::New => {
+                self.out.push(Output::Memos);
+                let to_me = page.mine && !page.own && !page.gone;
+                if to_me && !self.config.quiet && !self.hidden {
+                    let text = super::memos::tidy(&page.text);
+                    let action = Action::Note { id: Some(page.id.clone()), text };
+                    self.out.push(Output::Incoming { action, from: character });
+                }
+            }
+            Applied::Updated => {
+                self.out.push(Output::Memos);
+                if page.gone {
+                    self.out.push(Output::MemoGone { id: page.id.clone() });
+                }
+            }
+        }
+        self.send_live(Body::Got { id: page.id.clone(), rev: page.rev, gone: page.gone });
+    }
+
+    fn on_got(&mut self, now: Instant, id: &str, rev: u32, gone: bool) {
+        let Some(peer) = self.config.peer.as_ref().map(|peer| peer.id.clone()) else {
+            return;
+        };
+        let Some(memo) = self.book.acknowledged(id, rev, gone, &peer) else {
+            return;
+        };
+        let arrived = (memo.mine && !memo.for_self && rev == 0)
+            .then(|| Output::MemoArrived { id: memo.id.clone(), text: memo.text.clone() });
+        self.out.extend(arrived);
+        self.memos_changed(now);
     }
 
     fn remember_peer(&mut self, name: String, character: Character, ip: IpAddr) {
@@ -663,8 +813,12 @@ impl Engine {
             }
             self.seen.push_back((boot.clone(), seq, outcome));
             if outcome == Outcome::Shown {
-                if let Some(action) = tidy(action.clone()) {
+                if let Some(mut action) = tidy(action.clone()) {
                     let character = self.config.peer.as_ref().map_or_else(Character::default, |peer| peer.character);
+                    if let (Action::Note { id, text }, Some(peer)) = (&mut action, &self.config.peer) {
+                        *id = Some(self.book.keep(text, character, peer.id.clone(), unix_ms()));
+                        self.out.push(Output::Memos);
+                    }
                     self.out.push(Output::Incoming { action, from: character });
                 }
             }
@@ -681,16 +835,16 @@ impl Engine {
 /// 对方发来的文字也按本机的规矩再清理一遍。
 fn tidy(action: Action) -> Option<Action> {
     match action {
-        Action::Note { text } => {
+        Action::Note { text, .. } => {
             let text = clean(&text, NOTE_MAX_CHARS);
-            (!text.is_empty()).then_some(Action::Note { text })
+            (!text.is_empty()).then_some(Action::Note { id: None, text })
         }
         other => Some(other),
     }
 }
 
 /// 换行和控制字符换成空格，去掉首尾空白，截到指定字数。
-pub fn clean(text: &str, max_chars: usize) -> String {
+fn clean(text: &str, max_chars: usize) -> String {
     let text: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
     text.trim().chars().take(max_chars).collect::<String>().trim_end().to_owned()
 }
@@ -742,10 +896,14 @@ fn hoster() -> Identity {
     Identity::new(b"yierbubu-host")
 }
 
-fn random_id() -> String {
+pub fn random_id() -> String {
     let mut bytes = [0u8; 16];
     OsRng.fill_bytes(&mut bytes);
     to_hex(&bytes)
+}
+
+pub fn unix_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_millis() as u64)
 }
 
 fn encode(packet: &Packet) -> Vec<u8> {

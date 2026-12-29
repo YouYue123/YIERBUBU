@@ -32,7 +32,8 @@ import { flushStats, recordKey, todayStats } from './stats';
 import { drawStatsCard, onStatsCard } from './statsCard';
 import { ClaudeOverlay, type ClaudeDone, type ClaudeStatus } from './claudeStatus';
 import { WorkActor, WorkRhythm, type WorkFace } from './claudeWork';
-import { LanOverlay, prankText, sentText, type LanIncoming, type LanSent } from './lanPlay';
+import { LanOverlay, prankText, sentText, type LanIncoming, type LanNote, type LanSent } from './lanPlay';
+import { noteFace } from './stickyNote';
 import { cutVisit, drawVisit, isPrank, otherCharacter, visitDuration, visitLabel, type Prank, type Visit } from './visit';
 
 const contactProgress = 0.75;
@@ -413,6 +414,8 @@ async function startBearScene(
   let lanQueueTimer: number | undefined;
   let lanRedrawTimer: number | undefined;
   let lanNoteTimer: number | undefined;
+  /** 正在往脸上贴的那张，演完贴到窗户上。 */
+  let visitNote: LanNote | null = null;
   let lanRubTimer: number | undefined;
   const claude = new ClaudeOverlay();
   const claudeActor = new WorkActor();
@@ -824,7 +827,8 @@ async function startBearScene(
   function endVisit(now: number): void {
     if (!visit) return;
     const text = visitLabel(visit);
-    if (visit.text) lan.pin(visit.text);
+    if (visitNote) lan.pin(visitNote);
+    visitNote = null;
     visit = null;
     lastShortIdleEndedAt = now;
     if (status.textContent === text) status.textContent = '';
@@ -833,7 +837,7 @@ async function startBearScene(
   }
 
   /** 开始演 TA 的捣乱；现在演不了时返回 false。 */
-  function startVisit(guest: Character, prank: Prank, text?: string): boolean {
+  function startVisit(guest: Character, prank: Prank, note?: LanNote): boolean {
     if (visit || exitStartedAt !== null || characterSwitch || selectedCharacter !== character || reducedMotion.matches) return false;
     const now = performance.now();
     endEntrance(now);
@@ -846,7 +850,8 @@ async function startBearScene(
     activeIdle = null;
     idleExit = null;
     lastActivityAt = now;
-    visit = { host: character, guest, prank, startedAt: now, text };
+    visit = { host: character, guest, prank, startedAt: now, text: note?.text };
+    visitNote = note ?? null;
     projectionLayer.replaceChildren();
     updateSceneLabel();
     status.textContent = visitLabel(visit);
@@ -858,13 +863,14 @@ async function startBearScene(
   function receiveLan(incoming: LanIncoming): void {
     if (exitStartedAt !== null) return;
     const now = performance.now();
+    if (incoming.kind === 'note') incoming = { ...incoming, text: noteFace(incoming.text) };
     if (incoming.kind === 'rub') {
       lan.peerRubbed(incoming.from, now);
       if (headRubGesture) lan.tryCuddle(character, now);
     } else if (document.hidden || reducedMotion.matches || lanQueue.length >= lanQueueMax) {
       // 演不了就直接给结果；写了字的便利贴一定要留下。
       if (incoming.kind === 'note') {
-        lan.pin(incoming.text);
+        lan.pin(incoming);
         status.textContent = `${incoming.from}贴来便利贴：${incoming.text}`;
       } else if (reducedMotion.matches) lan.say(prankText(incoming.prank), now);
     } else {
@@ -881,11 +887,11 @@ async function startBearScene(
     const next = lanQueue[0];
     if (!next || exitStartedAt !== null) return;
     if (document.hidden || reducedMotion.matches) {
-      for (const waiting of lanQueue.splice(0)) if (waiting.kind === 'note') lan.pin(waiting.text);
+      for (const waiting of lanQueue.splice(0)) if (waiting.kind === 'note') lan.pin(waiting);
       redrawLan();
       return;
     }
-    const started = next.kind === 'note' ? startVisit(next.from, 'note', next.text) : startVisit(next.from, next.prank);
+    const started = next.kind === 'note' ? startVisit(next.from, 'note', next) : startVisit(next.from, next.prank);
     if (started) lanQueue.shift();
     if (lanQueue.length > 0) lanQueueTimer = window.setTimeout(playLanQueue, 400);
   }
@@ -919,7 +925,21 @@ async function startBearScene(
       lanNoteTimer = window.setTimeout(tidyLanNotes, remaining);
       return;
     }
-    lan.dropNote(now);
+    keepNote(lan.dropNote(now));
+    redrawLan();
+  }
+
+  // 便利贴本来就在小本本里，揭下来只是记成看过。
+  function keepNote(note: LanNote | undefined): void {
+    if (!note?.id) return;
+    void tauri?.core.invoke('read_memos', { ids: [note.id] }).catch((error: unknown) => console.error('标记便利贴失败', error));
+  }
+
+  function removeNote(id: string): void {
+    lan.unpin(id);
+    if (visitNote?.id === id) visitNote = null;
+    const waiting = lanQueue.filter((incoming) => incoming.kind !== 'note' || incoming.id !== id);
+    lanQueue.splice(0, lanQueue.length, ...waiting);
     redrawLan();
   }
 
@@ -1525,8 +1545,12 @@ async function startBearScene(
   canvas.addEventListener('pointerdown', (event) => {
     if (event.button !== 0 || (event.ctrlKey && navigator.platform.startsWith('Mac')) || exitStartedAt !== null) return;
     const pressed = scenePoint(event);
-    if (!visit && entranceStartedAt === null && lan.peel(pressed.x, pressed.y)) {
+    const peeled = !visit && entranceStartedAt === null ? lan.peel(pressed.x, pressed.y) : undefined;
+    if (peeled) {
+      keepNote(peeled);
+      lan.say('收进小本本啦', performance.now());
       render();
+      redrawLan();
       return;
     }
     if (!inputEnabled) {
@@ -1688,6 +1712,7 @@ async function startBearScene(
     void petWindow.listen('pet-stats', () => setStatsSign(!statsSignVisible));
     void petWindow.listen<LanIncoming>('lan-incoming', ({ payload }) => receiveLan(payload));
     void petWindow.listen<LanSent>('lan-sent', ({ payload }) => showLanSent(payload));
+    void petWindow.listen<string>('memo-gone', ({ payload }) => removeNote(payload));
     void petWindow.listen('pet-exit', () => {
       if (exitStartedAt !== null) return;
       endEntrance();
