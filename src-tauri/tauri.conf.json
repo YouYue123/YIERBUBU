@@ -51,6 +51,20 @@
       "minHeight": 420,
       "center": true,
       "maximizable": false
+    }, {
+      "label": "countdown",
+      "title": "一二和布布 · 倒计时",
+      "url": "countdown.html",
+      "create": false,
+      "visible": false,
+      "focus": false,
+      "skipTaskbar": true,
+      "width": 380,
+      "height": 540,
+      "minWidth": 320,
+      "minHeight": 420,
+      "center": true,
+      "maximizable": false
     }],
     "security": {
       "capabilities": [{
@@ -58,8 +72,8 @@
         "windows": ["main"],
         "permissions": ["core:window:allow-start-dragging", "core:event:allow-listen", "core:event:allow-unlisten"]
       }, {
-        "identifier": "memo-book",
-        "windows": ["memo"],
+        "identifier": "panels",
+        "windows": ["memo", "countdown"],
         "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
       }]
     }

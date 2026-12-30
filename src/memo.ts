@@ -1,5 +1,6 @@
 // 小本本：两个人共用的便利贴。内容和同步都在桌宠进程里，这里只管显示和写。
 
+import './panel.css';
 import './memo.css';
 import { tauri, type Memo, type MemoBook } from './desktopApi';
 

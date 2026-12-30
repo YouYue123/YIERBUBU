@@ -39,7 +39,7 @@
         <button type="button" id="undo" hidden>撤销</button>
       </div>
       <form id="memo-form">
-        <fieldset id="recipient">
+        <fieldset id="recipient" class="segments">
           <legend class="visually-hidden">写给谁</legend>
           <label><input type="radio" name="to" value="ta" checked><span>给 TA</span></label>
           <label><input type="radio" name="to" value="me"><span>给自己</span></label>
@@ -54,8 +54,8 @@
           <button type="button">早点睡</button>
         </div>
         <div class="send-row">
-          <p id="memo-status" role="status"></p>
-          <button type="submit" id="memo-send">贴过去</button>
+          <p id="memo-status" class="form-status" role="status"></p>
+          <button type="submit" id="memo-send" class="primary">贴过去</button>
         </div>
       </form>
     </footer>

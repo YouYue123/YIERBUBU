@@ -42,15 +42,15 @@ const tailDots: readonly [number, number, number][] = [
   [430, 160, 5],
 ];
 // 今日统计牌也挂在右上角，挂着时气泡让到它下面。
-const loweredShift = { x: 13, y: 86 };
+const loweredX = 13;
 const loweredTail: readonly [number, number, number][] = [
   [470, 132, 7.5],
   [456, 146, 4.5],
 ];
 // 完成气泡更宽，右边还挂着铃铛，下移时往左收一点免得被窗口裁掉。
 const wideInset = 11;
-function insetOf(mode: VisibleMode, lowered: boolean): number {
-  return lowered && (mode === 'done' || mode === 'error') ? wideInset : 0;
+function insetOf(mode: VisibleMode, lowered: number): number {
+  return lowered > 0 && (mode === 'done' || mode === 'error') ? wideInset : 0;
 }
 const bubbleSize: Record<VisibleMode, { rx: number; ry: number }> = {
   busy: { rx: 56, ry: 40 },
@@ -130,8 +130,8 @@ export class ClaudeOverlay {
   status: ClaudeStatus = { state: 'idle', activity: 'thinking', activeCount: 0, enabled: true };
   /** 正在表演的活动，比 Claude 实际的切换慢半拍。 */
   activity: ClaudeActivity = 'thinking';
-  /** 右上角被统计牌占着时，气泡往下让。 */
-  lowered = false;
+  /** 右上角被挂牌占着时，气泡往下让多少。 */
+  lowered = 0;
   private activityAt = -Infinity;
   private activitySince = -Infinity;
   private done: { at: number; ok: boolean; cwdName?: string | null } | null = null;
@@ -192,8 +192,8 @@ export class ClaudeOverlay {
     const mode = this.mode(now);
     if (mode === 'none') return false;
     const { rx, ry } = bubbleSize[mode];
-    const sx = x - (this.lowered ? loweredShift.x : 0) + insetOf(mode, this.lowered);
-    const sy = y - (this.lowered ? loweredShift.y : 0);
+    const sx = x - (this.lowered ? loweredX : 0) + insetOf(mode, this.lowered);
+    const sy = y - this.lowered;
     const inBubble = ((sx - anchor.x) / rx) ** 2 + ((sy - anchor.y) / ry) ** 2 <= 1;
     const tail = this.lowered ? loweredTail : tailDots;
     return inBubble || tail.some(([cx, cy, r]) => Math.hypot(sx - cx, sy - cy) <= r + 4);
@@ -233,7 +233,7 @@ export class ClaudeOverlay {
 
   draw(ctx: CanvasRenderingContext2D, now: number, reducedMotion: boolean, character: Character): void {
     ctx.save();
-    if (this.lowered) ctx.translate(loweredShift.x, loweredShift.y);
+    if (this.lowered) ctx.translate(loweredX, this.lowered);
     const tail = this.lowered ? loweredTail : tailDots;
     const content = (label: readonly string[]): BubbleContent => ({
       activity: this.activity, activityMs: now - this.activityAt, activeCount: this.status.activeCount,
@@ -257,7 +257,7 @@ export class ClaudeOverlay {
         // 「啵」地弹出：先压小再回弹过冲。
         scale = finished ? 0.45 + 0.55 * easeOutBack(elapsed / popMs, 2.6) : 0.7 + 0.3 * easeOutBack(elapsed / enterMs);
         alpha = smoothStep(elapsed / (finished ? 120 : enterMs));
-        if (mode === 'busy' && this.activity === 'editing') drawCodeBits(ctx, now, this.lowered ? loweredShift.y : 0, alpha);
+        if (mode === 'busy' && this.activity === 'editing') drawCodeBits(ctx, now, this.lowered, alpha);
       }
       if (finished && this.done && !reducedMotion) alpha *= smoothStep((this.done.at + claudeDoneMs - now) / doneFadeMs);
       // 彩纸垫在气泡下面，不挡字。
@@ -282,7 +282,7 @@ function drawBubble(
   if (alpha <= 0.01) return;
   const { rx, ry } = bubbleSize[mode];
   ctx.save();
-  ctx.translate(-insetOf(mode, tail === loweredTail), 0);
+  ctx.translate(-insetOf(mode, tail === loweredTail ? 1 : 0), 0);
   ctx.globalAlpha *= clamp(alpha);
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';

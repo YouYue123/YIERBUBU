@@ -25,8 +25,8 @@ use crate::{
     claude_bridge::write_atomically,
     desktop::{Character, Desktop},
 };
-pub use engine::{Action, Prank};
-use engine::{unix_ms, Config, Engine, Outcome, Output, PORT};
+pub use engine::{clean, random_id, unix_ms, Action, Prank};
+use engine::{Config, Engine, Outcome, Output, PORT};
 use memos::{Book, Memo};
 
 const MAX_PACKET: usize = 4096;

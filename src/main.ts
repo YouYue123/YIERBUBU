@@ -25,11 +25,13 @@ import { drumstickDurationMs } from './drumstick';
 import { noodleDurationMs } from './noodle';
 import { drawCheekPinchFrame, type CheekPinchMotion } from './cheekPinch';
 import { showKeyProjection } from './keyProjection';
-import { tauri, type PetPreferences, type PetSettings } from './desktopApi';
+import { tauri, type Countdown, type PetPreferences, type PetSettings } from './desktopApi';
 import { drawSceneBackdrop, msUntilDayPartChange, sceneFromTimeZone, type SceneChoice, type SceneId } from './scene';
 import { drawHolidayRoom, holidayAt, holidayHats, holidayWindowDecor, type Holiday } from './holiday';
 import { flushStats, recordKey, todayStats } from './stats';
 import { drawStatsCard, onStatsCard } from './statsCard';
+import { isDue, playChime, untilNextText } from './countdown';
+import { drawCountdownSign, onCountdownSign, signSwingMs } from './countdownSign';
 import { ClaudeOverlay, type ClaudeDone, type ClaudeStatus } from './claudeStatus';
 import { WorkActor, WorkRhythm, type WorkFace } from './claudeWork';
 import { LanOverlay, prankText, sentText, type LanIncoming, type LanNote, type LanSent } from './lanPlay';
@@ -341,6 +343,11 @@ async function startBearScene(
       } else if (kind === 'sent') showLanSent({ kind: 'prank', prank: 'bonk', outcome: detail as LanSent['outcome'] });
       lanControl.value = '';
     });
+    const countdownControl = document.querySelector<HTMLSelectElement>('#countdown-debug')!;
+    countdownControl.addEventListener('change', () => {
+      const [seconds, label = ''] = countdownControl.value.split(':');
+      setCountdowns(seconds ? [{ id: crypto.randomUUID(), label, at: Date.now() + Number(seconds) * 1_000, chime: false }] : []);
+    });
     // 浏览器预览没有 Claude 钩子，用下拉框模拟各种状态。
     const claudeControl = document.querySelector<HTMLSelectElement>('#claude-debug')!;
     claudeControl.addEventListener('change', () => {
@@ -405,6 +412,11 @@ async function startBearScene(
   // 预览里可以强制显示某个节日；null 表示按日期。
   let holidayOverride: Holiday | 'none' | null = null;
   // 今日统计挂牌：菜单开关，选择存在本机。
+  /** 最近到点的排在最前面，挂牌只显示它。 */
+  let countdowns: Countdown[] = [];
+  let countdownTimer: number | undefined;
+  /** 挂牌上这个倒计时从什么时候开始摇。 */
+  let dueSince: { id: string; at: number } | null = null;
   const statsSignKey = 'yierbubu.statsSign';
   let statsSignVisible = localStorage.getItem(statsSignKey) === 'on';
   // 配对的 TA 正在来捣乱；期间画面上只有一个角色。
@@ -602,7 +614,12 @@ async function startBearScene(
       const now = performance.now();
       lan.draw(ctx, now, reducedMotion.matches);
       if (statsSignVisible) drawStatsCard(ctx, todayStats().keys);
-      claude.lowered = statsSignVisible;
+      const countdown = countdowns[0];
+      if (countdown) {
+        const swinging = dueSince && !reducedMotion.matches ? now - dueSince.at : Infinity;
+        drawCountdownSign(ctx, countdown, Date.now(), statsSignVisible, swinging);
+      }
+      claude.lowered = (statsSignVisible ? 86 : 0) + (!countdown ? 0 : isDue(countdown, Date.now()) ? 116 : 92);
       claude.draw(ctx, now, reducedMotion.matches, character);
       ctx.restore();
     }
@@ -1100,7 +1117,7 @@ async function startBearScene(
     }
 
     const handsMoving = updateScene(seconds);
-    if (keysMoving || handsMoving || sweat || idleExit || isIdleEntering(time) || pendingIdle || characterSwitch || visit || (!document.hidden && lan.animating(time)) || entranceStartedAt !== null || (exitStartedAt !== null && performance.now() - exitStartedAt < exitMs)) {
+    if (keysMoving || handsMoving || sweat || idleExit || isIdleEntering(time) || pendingIdle || characterSwitch || visit || (!document.hidden && (lan.animating(time) || (dueSince !== null && time - dueSince.at < signSwingMs))) || entranceStartedAt !== null || (exitStartedAt !== null && performance.now() - exitStartedAt < exitMs)) {
       frameId = requestAnimationFrame(animate);
     }
     else {
@@ -1320,6 +1337,41 @@ async function startBearScene(
     }
     backdrop = next;
     render();
+  }
+
+  function setCountdowns(next: Countdown[]): void {
+    countdowns = next;
+    refreshCountdown();
+  }
+
+  // 字变了才重画：一小时内每秒一次，再远就每分钟、每天一次。
+  function refreshCountdown(): void {
+    window.clearTimeout(countdownTimer);
+    countdownTimer = undefined;
+    const countdown = countdowns[0];
+    const now = Date.now();
+    if (!countdown || !isDue(countdown, now)) {
+      dueSince = null;
+      if (countdown && !document.hidden) {
+        countdownTimer = window.setTimeout(refreshCountdown, untilNextText(countdown, now) + 5);
+      }
+    } else if (dueSince?.id !== countdown.id) {
+      dueSince = { id: countdown.id, at: performance.now() };
+      status.textContent = `时间到：${countdown.label}`;
+      if (!reducedMotion.matches) scheduleMotion();
+    }
+    render();
+  }
+
+  // 到点了点一下就收掉；还没到就打开倒计时的窗口。
+  function clickCountdown(countdown: Countdown): void {
+    const due = isDue(countdown, Date.now());
+    if (!tauri) {
+      if (due) setCountdowns(countdowns.filter(({ id }) => id !== countdown.id));
+      return;
+    }
+    const done = due ? tauri.core.invoke('remove_countdown', { id: countdown.id }) : tauri.core.invoke('open_countdowns');
+    void done.catch((error: unknown) => console.error('倒计时操作失败', error));
   }
 
   function setStatsSign(visible: boolean): void {
@@ -1553,6 +1605,12 @@ async function startBearScene(
       redrawLan();
       return;
     }
+    const countdown = countdowns[0];
+    if (countdown && entranceStartedAt === null
+      && onCountdownSign(pressed.x, pressed.y, statsSignVisible, isDue(countdown, Date.now()))) {
+      clickCountdown(countdown);
+      return;
+    }
     if (!inputEnabled) {
       if (event.isPrimary) void petWindow?.startDragging();
       return;
@@ -1709,6 +1767,14 @@ async function startBearScene(
     void tauri!.core.invoke<ClaudeStatus>('get_claude_status').then(applyClaudeStatus, (error: unknown) => {
       console.error('读取 Claude 状态失败', error);
     });
+    void petWindow.listen<Countdown[]>('countdowns-changed', ({ payload }) => setCountdowns(payload));
+    void petWindow.listen<Countdown>('countdown-due', ({ payload }) => {
+      if (payload.chime) playChime();
+      refreshCountdown();
+    });
+    void tauri!.core.invoke<Countdown[]>('get_countdowns').then(setCountdowns, (error: unknown) => {
+      console.error('读取倒计时失败', error);
+    });
     void petWindow.listen('pet-stats', () => setStatsSign(!statsSignVisible));
     void petWindow.listen<LanIncoming>('lan-incoming', ({ payload }) => receiveLan(payload));
     void petWindow.listen<LanSent>('lan-sent', ({ payload }) => showLanSent(payload));
@@ -1736,6 +1802,7 @@ async function startBearScene(
     } else {
       redrawClaude();
     }
+    refreshCountdown();
     updateIdleScene();
   });
   reducedMotion.addEventListener('change', () => {

@@ -4,12 +4,15 @@
 //! 两边不一样时 `rev` 大的算数；一样大时删掉的算数。删掉的只留个空壳，
 //! 免得离线的那台上线后又把它传回来。
 
-use std::{fs, io, path::Path};
+use std::{io, path::Path};
 
 use serde::{Deserialize, Serialize};
 
 use super::engine::random_id;
-use crate::{claude_bridge::write_atomically, desktop::Character};
+use crate::{
+    desktop::Character,
+    store::{load_list, save_list},
+};
 
 /// 中文写满时加密后仍装得进一个以太网包。
 pub const MEMO_MAX_CHARS: usize = 120;
@@ -248,28 +251,13 @@ impl Book {
     }
 
     pub fn load(path: &Path, now: u64) -> Self {
-        let bytes = match fs::read(path) {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Self::default(),
-            Err(error) => {
-                eprintln!("读不了小本本: {error}");
-                Vec::new()
-            }
-        };
-        let mut memos: Vec<Memo> = serde_json::from_slice(&bytes).unwrap_or_else(|error| {
-            // 先挪到一边，别让新的一写就把旧的盖掉。
-            eprintln!("小本本的文件坏了，已另存一份: {error}");
-            if let Err(error) = fs::rename(path, path.with_extension(format!("broken-{now}.json"))) {
-                eprintln!("另存坏掉的小本本失败: {error}");
-            }
-            Vec::new()
-        });
+        let mut memos: Vec<Memo> = load_list(path, now);
         memos.retain(|memo| !(memo.deleted && memo.synced && memo.changed.saturating_add(KEEP_DELETED_MS) < now));
         Self { memos, undo: None }
     }
 
     pub fn save(&self, path: &Path) -> io::Result<()> {
-        write_atomically(path, &serde_json::to_vec_pretty(&self.memos)?)
+        save_list(path, &self.memos)
     }
 }
 
@@ -287,6 +275,8 @@ pub fn tidy(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
 
     fn book(texts: &[&str], peer: Option<&str>) -> Book {

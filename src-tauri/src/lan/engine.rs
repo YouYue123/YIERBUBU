@@ -844,7 +844,7 @@ fn tidy(action: Action) -> Option<Action> {
 }
 
 /// 换行和控制字符换成空格，去掉首尾空白，截到指定字数。
-fn clean(text: &str, max_chars: usize) -> String {
+pub fn clean(text: &str, max_chars: usize) -> String {
     let text: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
     text.trim().chars().take(max_chars).collect::<String>().trim_end().to_owned()
 }

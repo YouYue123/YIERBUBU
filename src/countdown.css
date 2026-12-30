@@ -1,0 +1,105 @@
+header { padding-bottom: 8px; }
+
+#countdowns {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+#countdowns li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0 10px;
+  align-items: center;
+  padding: 8px 12px;
+  border: 2px solid #48241c;
+  border-radius: 10px;
+  background: #e3f2ea;
+}
+
+#countdowns .due { background: #ffdca0; }
+
+.name {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.left {
+  font: 800 20px/1.3 ui-rounded, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.at {
+  color: #5c3d32;
+  font-size: 12px;
+}
+
+.remove {
+  justify-self: end;
+  margin-right: -8px;
+  padding: 1px 8px;
+  border-color: transparent;
+  background: transparent;
+  font-size: 13px;
+}
+
+.remove:hover { background: rgba(255, 255, 255, 0.6); }
+
+#empty {
+  margin: 32px 12px;
+  color: #725347;
+  text-align: center;
+}
+
+.field {
+  display: block;
+  margin-bottom: 10px;
+  font-size: 13px;
+}
+
+input:not([type="radio"], [type="checkbox"]) {
+  box-sizing: border-box;
+  padding: 5px 8px;
+  border: 1px solid #cdb5aa;
+  border-radius: 7px;
+  background: #fff;
+  color: inherit;
+  font: 15px/1.45 system-ui, "Microsoft YaHei", sans-serif;
+}
+
+input::placeholder { color: #8a6f65; }
+
+.field input {
+  display: block;
+  width: 100%;
+  margin-top: 3px;
+}
+
+.when {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+.when input[type="number"] { width: 68px; }
+
+.presets {
+  display: flex;
+  flex-basis: 100%;
+  gap: 6px;
+}
+
+.presets button {
+  padding: 2px 8px;
+  font-size: 13px;
+}
+
+.chime {
+  display: block;
+  margin-top: 10px;
+}

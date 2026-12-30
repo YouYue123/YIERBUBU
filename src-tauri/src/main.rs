@@ -3,9 +3,11 @@
 use tauri::Manager;
 
 mod claude_bridge;
+mod countdown;
 mod desktop;
 mod lan;
 mod location;
+mod store;
 #[cfg(target_os = "macos")]
 mod dock_menu;
 #[cfg(windows)]
@@ -55,6 +57,11 @@ fn main() {
             lan::undo_delete_memo,
             lan::read_memos,
             lan::close_memo_book,
+            countdown::get_countdowns,
+            countdown::add_countdown,
+            countdown::remove_countdown,
+            countdown::open_countdowns,
+            countdown::close_countdowns,
             #[cfg(windows)]
             game_mode::restart_in_game_mode,
             #[cfg(target_os = "macos")]

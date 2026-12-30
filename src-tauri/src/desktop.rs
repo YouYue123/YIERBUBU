@@ -467,14 +467,14 @@ pub async fn open_pet_settings(app: AppHandle) -> Result<(), String> {
     open_panel(app, "settings").await
 }
 
-async fn open_panel(app: AppHandle, label: &'static str) -> Result<(), String> {
+pub async fn open_panel(app: AppHandle, label: &'static str) -> Result<(), String> {
     async_runtime::spawn_blocking(move || show_panel(&app, label))
         .await
         .map_err(|error| error.to_string())?
         .map_err(|error| error.to_string())
 }
 
-/// 打开设置或小本本的窗口；已经开着就带到最前面。
+/// 打开设置、小本本或倒计时的窗口；已经开着就带到最前面。
 fn show_panel(app: &AppHandle, label: &str) -> tauri::Result<()> {
     let desktop = app.state::<Desktop>();
     let _opening = desktop.settings_window.lock().unwrap();
@@ -629,6 +629,9 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     }
     if let Err(error) = crate::lan::start(app.handle()) {
         eprintln!("failed to start LAN play: {error}");
+    }
+    if let Err(error) = crate::countdown::start(app.handle()) {
+        eprintln!("failed to start countdowns: {error}");
     }
     #[cfg(windows)]
     setup_tray(app, &tray)?;
@@ -1046,7 +1049,8 @@ fn build_pet_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         .separator()
         .item(&idle_menu)
         .text("stats", "今日统计牌")
-        .text("memos", if lan.unread > 0 { format!("小本本（{} 张没看）…", lan.unread) } else { "小本本…".into() });
+        .text("memos", if lan.unread > 0 { format!("小本本（{} 张没看）…", lan.unread) } else { "小本本…".into() })
+        .text("countdown", "倒计时…");
     let menu = if lan.paired {
         menu.item(&lan_menu)
     } else {
@@ -1077,7 +1081,8 @@ fn menu_action(app: &AppHandle, id: &str) -> Option<MenuAction> {
     Some(match id {
         // 配对在设置页里做。
         "settings" | "lan-pair" => MenuAction::Settings,
-        "memos" | "lan-write" => MenuAction::Memos,
+        "memos" | "lan-write" => MenuAction::Panel("memo"),
+        "countdown" => MenuAction::Panel("countdown"),
         "lan-quiet" => MenuAction::ToggleQuiet,
         "visibility" if desktop.visible.load(Ordering::Relaxed) => MenuAction::Hide,
         "visibility" => MenuAction::Show,
@@ -1129,6 +1134,20 @@ fn set_visible(window: &WebviewWindow, desktop: &Desktop, visible: bool) -> taur
     refresh_tray_menu(window.app_handle())
 }
 
+/// 有要紧事时让藏着的桌宠出来；本来就看得到时不动它，免得抢焦点。
+#[cfg(any(windows, target_os = "macos"))]
+pub fn show_hidden_pet(app: &AppHandle) {
+    let desktop = app.state::<Desktop>();
+    if desktop.visible.load(Ordering::Relaxed) {
+        return;
+    }
+    if let Some(window) = app.get_webview_window("main") {
+        if let Err(error) = set_visible(&window, &desktop, true) {
+            eprintln!("显示桌宠失败: {error}");
+        }
+    }
+}
+
 #[cfg(any(windows, target_os = "macos"))]
 #[derive(Clone, Copy)]
 pub enum MenuAction {
@@ -1144,8 +1163,8 @@ pub enum MenuAction {
     /// 显示或收起桌宠右上方的今日统计挂牌。
     Stats,
     ToggleClaude,
-    /// 打开小本本，写便利贴也在里面。
-    Memos,
+    /// 打开小本本或倒计时的窗口。
+    Panel(&'static str),
     /// 去配对的那台电脑上捣乱。
     LanPrank(Prank),
     ToggleQuiet,
@@ -1225,11 +1244,11 @@ pub fn run_menu_action(app: &AppHandle, action: MenuAction) -> Result<(), String
                     refresh_tray_menu(app)?;
                 }
             }
-            MenuAction::Memos => {
+            MenuAction::Panel(label) => {
                 let app = app.clone();
                 async_runtime::spawn(async move {
-                    if let Err(error) = open_panel(app, "memo").await {
-                        eprintln!("打开小本本失败: {error}");
+                    if let Err(error) = open_panel(app, label).await {
+                        eprintln!("打开 {label} 窗口失败: {error}");
                     }
                 });
             }

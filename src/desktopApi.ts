@@ -73,6 +73,14 @@ export interface MemoBook {
   outdated: boolean;
 }
 
+/** 按到点时刻从近到远排好。 */
+export interface Countdown {
+  id: string;
+  label: string;
+  at: number;
+  chime: boolean;
+}
+
 export type MacosInputStatus = 'running' | 'paused' | 'needsPermission' | 'unavailable' | 'unsupported';
 
 declare global {
